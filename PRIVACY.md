@@ -11,13 +11,14 @@
 
 ## 3. Ejecución 100 % local y auditable
 - Todo el código fuente se entrega en texto plano legible (`.py`, `.ps1`, `.bat`), sin ofuscación, sin binarios empaquetados ocultos y sin dependencias externas.
-- La configuración del usuario (`app/nesasio_config.json`) y los scripts programados opcionales (`app/auto_cleanup.ps1`, `app/reapply_telemetry.ps1`) se guardan exclusivamente en tu disco local y están excluidos del repositorio mediante `.gitignore`.
+- La configuración del usuario (`app/nesasio_config.json`), el historial local de descubrimiento (`app/nesasio_discovery_history.json`), el historial de red (`app/nesasio_net_history.json`) y los scripts programados opcionales (`app/auto_cleanup.ps1`, `app/reapply_telemetry.ps1`) se guardan exclusivamente en tu disco local y están excluidos del repositorio mediante `.gitignore`.
 
 ## 4. Conexiones de red estrictamente explícitas
 Nesasio **nunca se conecta a servidores propios ni realiza conexiones ocultas en segundo plano**. Las únicas conexiones salientes ocurren cuando tú las solicitas explícitamente:
 - **Catálogo oficial de Windows Update** (al pulsar *Buscar/Instalar actualizaciones de drivers*).
 - **Winget / Chocolatey** (al pulsar *Buscar/Actualizar software o drivers*).
 - **Comprobación manual de conectividad HTTPS (puerto 443)** en el panel *Red y Seguridad*.
+- **Aporte voluntario de catálogo a GitHub** (solo al pulsar *Compartir GitHub* y confirmar tras revisar la vista previa exacta del JSON sanitizado, que excluye nombres de usuario, nombre del equipo, IP, rutas locales y SIDs).
 
 ---
 

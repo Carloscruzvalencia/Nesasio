@@ -493,31 +493,56 @@ def read_service_start(service_name):
     return read_reg_dword(rf"HKLM:\SYSTEM\CurrentControlSet\Services\{service_name}", "Start")
 
 
-def query_scheduled_tasks(target_paths):
-    issues = {}
-    if not target_paths:
-        return issues
+def query_all_scheduled_tasks():
+    """Devuelve {full_task_name: status_code} para todas las tareas programadas del equipo.
+    status_code es 'RUN', 'ENA' o 'DIS'.
+    """
+    tasks = {}
     try:
         proc = subprocess.run(
             ["schtasks.exe", "/Query", "/FO", "CSV", "/NH"],
             check=False, capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=5, startupinfo=_hidden_startupinfo(),
+            timeout=8, startupinfo=_hidden_startupinfo(),
         )
         if proc.returncode != 0:
-            return issues
+            return tasks
         for row in csv.reader(io.StringIO(proc.stdout)):
             if len(row) < 3:
                 continue
-            full_name, status = row[0], row[2].strip().lower()
-            if "disabled" in status or "deshabilitad" in status:
+            full_name = row[0].strip()
+            if not full_name.startswith("\\"):
                 continue
-            for tp in target_paths:
-                if full_name.lower().startswith(tp.lower()):
-                    tag = "RUN:" if ("running" in status or "ejecuci" in status) else "ENA:"
-                    short = full_name[len(tp):] if len(full_name) > len(tp) else full_name
-                    issues.setdefault(tp, []).append(tag + short)
+            status = row[2].strip().lower()
+            if "disabled" in status or "deshabilitad" in status:
+                code = "DIS"
+            elif "running" in status or "ejecuci" in status:
+                code = "RUN"
+            else:
+                code = "ENA"
+            tasks[full_name] = code
     except (OSError, subprocess.SubprocessError, csv.Error):
+        return tasks
+    return tasks
+
+
+def query_scheduled_tasks(target_paths, all_tasks=None):
+    issues = {}
+    if not target_paths:
         return issues
+    if all_tasks is None:
+        all_tasks = query_all_scheduled_tasks()
+    for full_name, code in all_tasks.items():
+        if code == "DIS":
+            continue
+        low_full = full_name.lower()
+        for tp in target_paths:
+            low_tp = tp.lower()
+            if low_tp.endswith("\\"):
+                if low_full.startswith(low_tp):
+                    short = full_name[len(tp):] if len(full_name) > len(tp) else full_name
+                    issues.setdefault(tp, []).append(f"{code}:{short}")
+            elif low_full == low_tp:
+                issues.setdefault(tp, []).append(f"{code}:{full_name.rsplit('\\', 1)[-1]}")
     return issues
 
 

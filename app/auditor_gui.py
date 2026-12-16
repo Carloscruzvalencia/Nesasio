@@ -9,10 +9,16 @@ from tkinter import messagebox, ttk
 from catalogs import (
     CLOUD_SYNC_SERVICES,
     CORE_WINDOWS_SERVICES,
+    IMPACT_MAP,
     OPTIONAL_NET_SERVICES,
     get_item_impact,
     get_net_sync_status,
     get_service_category,
+)
+from discovery_store import (
+    DiscoveryStore,
+    build_sanitized_catalog_payload,
+    format_discovery_age,
 )
 from panels import (
     ACCENT,
@@ -47,6 +53,7 @@ from win_api import (
     get_steam_path,
     is_admin,
     load_deter_config,
+    query_all_scheduled_tasks,
     query_scheduled_tasks,
     read_reg_dword,
     read_reg_value,
@@ -62,7 +69,8 @@ from win_api import (
 
 FILTER_OPTIONS = [
     "Todos", "Con inicios (> 0)", "Activos ahora", "Todos los Servicios",
-    "Detectado activo (PC)",
+    "Nuevos (últimas 24h)", "Nuevos (últimos 7 días)",
+    "Detectado activo (PC)", "Tareas descubiertas (PC)",
     "Telemetría y Diagnóstico", "Red y Acceso Remoto", "Xbox, Gaming y Store",
     "Hardware, Audio y Sensores", "Telefonía, GPS y Módem", "Nube y Cuenta de Usuario",
     "Actualizadores y Terceros", "Empresa y Dominio", "Hyper-V (VM)",
@@ -119,10 +127,12 @@ class AuditItem:
         "active_seconds",
         "auto_stops",
         "categoria",
+        "descubierto",
         "detalle",
         "estado",
         "expected_dword",
         "extra_path",
+        "first_seen_ts",
         "impacto",
         "inicios",
         "is_active_now",
@@ -143,6 +153,8 @@ class AuditItem:
         self.expected_dword = expected_dword
         self.estado = "Pendiente"
         self.detalle = ""
+        self.descubierto = "-"
+        self.first_seen_ts = 0.0
         self.impacto = get_item_impact(nombre, kind)
         self.inicios = 0
         self.auto_stops = 0
@@ -164,7 +176,7 @@ class AuditItem:
     def row_values(self):
         return (
             self.nombre, self.categoria, self.estado, self.inicios,
-            format_hms(self.active_seconds), self.impacto, self.detalle,
+            format_hms(self.active_seconds), self.descubierto, self.impacto, self.detalle,
         )
 
 
@@ -182,6 +194,13 @@ class AuditorApp:
         self._cfg = load_deter_config(self.base_dir)
         self.always_stop_keys = set(self._cfg.get("always_stop_keys", []))
         self._always_stop_cd = {}
+        self.discovery_store = DiscoveryStore(self.base_dir)
+        self._script_service_names = set()
+        self._script_task_paths = set()
+        self._all_tasks_cache = {}
+        self._all_tasks_lower = {}
+        self._last_discovery_scan = 0.0
+        self._tree_needs_rebuild = False
         self.session_start = time.monotonic()
         self.last_scan = time.monotonic()
         self.last_task_query = 0.0
@@ -207,6 +226,7 @@ class AuditorApp:
         self._setup_styles()
         self._build_ui()
         self._load_items_from_script()
+        self._restore_persisted_discoveries()
         self._append_log("Inicio", f"Auditor iniciado con {len(self.items)} elementos vigilados.")
         self._populate_tree()
 
@@ -413,6 +433,7 @@ class AuditorApp:
 
         # Grupo Derecha: Herramientas + Acción global única (#2563EB)
         _btn(tb, "Optimizar todo", self._run_script, "primary", 10, 4, 9, tip="Ejecuta el script maestro completo (app/optimize_system.ps1).").pack(side="right", padx=(6, 0))
+        _btn(tb, "Compartir GitHub", self._open_share_catalog, "neutral", 8, 4, 9, tip="Comparte voluntariamente en GitHub (sin datos privados) los servicios y tareas detectados para ampliar la base de Nesasio.").pack(side="right", padx=(4, 0))
         _btn(tb, "Red y Seguridad", self._open_net_sac, "neutral", 8, 4, 9, tip="Controla Smart App Control y sincronización de red / Steam Cloud.").pack(side="right", padx=(4, 0))
         _btn(tb, "Limpieza", self._open_cleaner, "neutral", 8, 4, 9, tip="Borra temporales, caché de Windows Update, miniaturas, papelera y programa limpieza automática cada N días.").pack(side="right", padx=(4, 0))
         tk.Frame(tb, bg=BORDER, width=1).pack(side="right", fill="y", padx=6, pady=2)
@@ -420,16 +441,16 @@ class AuditorApp:
         # Tabla principal (alta legibilidad + zebra sutil + sin bordes 3D)
         tframe = tk.Frame(tab, bg=BG, highlightbackground=BORDER, highlightthickness=1)
         tframe.pack(fill="both", expand=True, padx=12)
-        cols = ("nombre", "categoria", "estado", "inicios", "tiempo", "impacto", "detalle")
+        cols = ("nombre", "categoria", "estado", "inicios", "tiempo", "descubierto", "impacto", "detalle")
         self.tree = ttk.Treeview(tframe, columns=cols, show="headings", style="Dark.Treeview", selectmode="extended")
         for cid, h, w, anc in [
-            ("nombre", "Nombre", 190, "w"), ("categoria", "Categoría", 155, "w"),
-            ("estado", "Estado", 160, "w"), ("inicios", "Inicios", 65, "center"),
-            ("tiempo", "Tiempo activo", 104, "center"),
-            ("impacto", "Posible impacto", 410, "w"), ("detalle", "Detalle", 195, "w"),
+            ("nombre", "Nombre", 185, "w"), ("categoria", "Categoría", 150, "w"),
+            ("estado", "Estado", 145, "w"), ("inicios", "Inicios", 58, "center"),
+            ("tiempo", "Tiempo activo", 94, "center"), ("descubierto", "Descubierto", 155, "w"),
+            ("impacto", "Posible impacto", 320, "w"), ("detalle", "Detalle", 180, "w"),
         ]:
             self.tree.heading(cid, text=h, command=lambda c=cid: self._sort_by(c))
-            self.tree.column(cid, width=w, anchor=anc, minwidth=60)
+            self.tree.column(cid, width=w, anchor=anc, minwidth=55)
         vsb = ttk.Scrollbar(tframe, orient="vertical", command=self.tree.yview, style="Dark.Vertical.TScrollbar")
         self.tree.configure(yscrollcommand=vsb.set)
         self.tree.pack(side="left", fill="both", expand=True)
@@ -501,6 +522,28 @@ class AuditorApp:
         from panels import open_cleaner_panel
         open_cleaner_panel(self.root, self.base_dir, self.status_bar)
 
+    def _build_share_payload(self, device_tag="", only_new=True):
+        with self.lock:
+            items_snap = list(self.items)
+        known_svcs = set(self._script_service_names) | set(CORE_WINDOWS_SERVICES) | set(IMPACT_MAP.keys())
+        return build_sanitized_catalog_payload(
+            items_snap,
+            known_service_names=known_svcs,
+            known_task_paths=self._script_task_paths,
+            device_tag=device_tag,
+            only_new=only_new,
+        )
+
+    def _open_share_catalog(self):
+        from panels import open_share_catalog_panel
+        open_share_catalog_panel(
+            self.root,
+            self.base_dir,
+            self._build_share_payload,
+            self._cfg,
+            lambda c: save_deter_config(self.base_dir, c),
+        )
+
     # --- Modo Guardián (Servicios/Procesos) ---
     def _toggle_guardian(self):
         if (
@@ -557,36 +600,130 @@ class AuditorApp:
             self.root.after(0, lambda m=msg: self.status_bar.finish(True, m))
 
     # --- Script loading & Discovery ---
+    def _restore_persisted_discoveries(self):
+        """Restaura servicios y tareas descubiertas en sesiones anteriores desde el historial persistido."""
+        with self.lock:
+            existing_keys = {it.key.lower() for it in self.items}
+            for it in self.items:
+                entry = self.discovery_store.get(it.key)
+                if entry:
+                    it.first_seen_ts = entry["first_seen_ts"]
+                    it.descubierto = format_discovery_age(entry)
+            for entry in self.discovery_store.all_discovered_auto():
+                key = entry["key"]
+                if key.lower() in existing_keys:
+                    continue
+                kind = entry.get("kind", "sys")
+                cat = entry.get("categoria") or ("Tarea descubierta (PC)" if kind == "task" else "Detectado activo (PC)")
+                it = AuditItem(key, entry["nombre"], cat, kind, expected_dword=4 if kind == "sys" else 0)
+                it.first_seen_ts = entry["first_seen_ts"]
+                it.descubierto = format_discovery_age(entry)
+                self.items.append(it)
+                existing_keys.add(key.lower())
+
+    def _auto_discover_and_persist(self, svcs, all_tasks):
+        """Descubre servicios no esenciales activos y tareas programadas del equipo, persistiendo su fecha de descubrimiento."""
+        added_svcs = 0
+        added_tasks = 0
+        now_ts = time.time()
+        with self.lock:
+            existing_keys = {it.key.lower() for it in self.items}
+            existing_names = {it.nombre.lower() for it in self.items if it.kind in ("sys", "wild", "man", "usr")}
+            usr_prefixes = [it.nombre.lower() for it in self.items if it.kind == "usr"]
+            wild_needles = [it.nombre.strip("*").lower() for it in self.items if it.kind in ("wild", "man") and "*" in it.nombre]
+
+            # 1. Servicios activos no esenciales fuera de la lista
+            for low, (real_name, state, _pid) in sorted(svcs.items()):
+                if state not in (SERVICE_RUNNING, SERVICE_START_PENDING):
+                    continue
+                base_low = low.split("_")[0]
+                if low in CORE_WINDOWS_SERVICES or base_low in CORE_WINDOWS_SERVICES:
+                    continue
+                if low in existing_names or any(low.startswith(p) for p in usr_prefixes) or any(w in low for w in wild_needles):
+                    continue
+                key = f"sys:{real_name}"
+                if key.lower() not in existing_keys:
+                    it = AuditItem(key, real_name, "Detectado activo (PC)", "sys", expected_dword=4)
+                    entry, _ = self.discovery_store.record(key, real_name, "sys", "Detectado activo (PC)", discovered_auto=True, now_ts=now_ts)
+                    if entry:
+                        it.first_seen_ts = entry["first_seen_ts"]
+                        it.descubierto = format_discovery_age(entry, now_ts)
+                    self.items.append(it)
+                    existing_keys.add(key.lower())
+                    existing_names.add(low)
+                    added_svcs += 1
+
+            # 2. Tareas programadas descubiertas en el equipo (persistencia completa de fecha de alta)
+            folder_prefixes = [it.nombre.lower() for it in self.items if it.kind == "task" and it.nombre.endswith("\\")]
+            for full_name in sorted(all_tasks.keys(), key=str.lower):
+                low_fn = full_name.lower()
+                if "nesasioautostart" in low_fn:
+                    continue
+                key = f"task:{full_name}"
+                if key.lower() in existing_keys:
+                    continue
+                # Si ya está cubierta por una ruta de carpeta del script, registramos igual su fecha en el store
+                # para saber exactamente qué tarea concreta apareció en esa carpeta, y además la añadimos si es nueva tras baseline
+                covered = any(low_fn.startswith(fp) for fp in folder_prefixes)
+                if covered and not self.discovery_store.baseline_done:
+                    self.discovery_store.record(key, full_name, "task", "Tarea descubierta (PC)", discovered_auto=False, now_ts=now_ts)
+                    continue
+                it = AuditItem(key, full_name, "Tarea descubierta (PC)", "task")
+                entry, _ = self.discovery_store.record(key, full_name, "task", "Tarea descubierta (PC)", discovered_auto=True, now_ts=now_ts)
+                if entry:
+                    it.first_seen_ts = entry["first_seen_ts"]
+                    it.descubierto = format_discovery_age(entry, now_ts)
+                self.items.append(it)
+                existing_keys.add(key.lower())
+                added_tasks += 1
+
+            # 3. Actualizar fecha de descubrimiento para todos los elementos presentes en el equipo
+            for it in self.items:
+                present = it.estado not in ("No instalado", "Pendiente")
+                if present:
+                    entry, _ = self.discovery_store.record(
+                        it.key, it.nombre, it.kind, it.categoria,
+                        discovered_auto=it.categoria in ("Detectado activo (PC)", "Tarea descubierta (PC)"),
+                        now_ts=now_ts,
+                    )
+                else:
+                    entry = self.discovery_store.get(it.key)
+                if entry:
+                    it.first_seen_ts = entry["first_seen_ts"]
+                    it.descubierto = format_discovery_age(entry, now_ts)
+
+            if added_svcs or added_tasks:
+                self._tree_needs_rebuild = True
+
+        if not self.discovery_store.baseline_done:
+            self.discovery_store.mark_baseline_complete(now_ts=now_ts)
+        else:
+            self.discovery_store.flush(force=bool(added_svcs or added_tasks))
+        return added_svcs, added_tasks
+
     def _discover_running_services(self):
-        self.status_bar.start("Buscando servicios activos no vigilados")
+        self.status_bar.start("Buscando servicios activos y tareas programadas")
 
         def _worker():
             svcs = get_all_services()
-            added = 0
-            with self.lock:
-                existing_names = {it.nombre.lower() for it in self.items if it.kind in ("sys", "wild", "man", "usr")}
-                usr_prefixes = [it.nombre.lower() for it in self.items if it.kind == "usr"]
-                wild_needles = [it.nombre.strip("*").lower() for it in self.items if it.kind in ("wild", "man") and "*" in it.nombre]
-                for low, (real_name, state, _pid) in sorted(svcs.items()):
-                    if state not in (SERVICE_RUNNING, SERVICE_START_PENDING):
-                        continue
-                    base_low = low.split("_")[0]
-                    if low in CORE_WINDOWS_SERVICES or base_low in CORE_WINDOWS_SERVICES:
-                        continue
-                    if low in existing_names or any(low.startswith(p) for p in usr_prefixes) or any(w in low for w in wild_needles):
-                        continue
-                    key = f"sys:{real_name}"
-                    if not any(it.key.lower() == key.lower() for it in self.items):
-                        self.items.append(AuditItem(key, real_name, "Detectado activo (PC)", "sys", expected_dword=4))
-                        added += 1
+            all_tasks = query_all_scheduled_tasks()
+            self._all_tasks_cache = all_tasks
+            self._all_tasks_lower = {k.lower(): v for k, v in all_tasks.items()}
+            added_svcs, added_tasks = self._auto_discover_and_persist(svcs, all_tasks)
+            total_new = added_svcs + added_tasks
 
             def _ui():
                 if self.is_closing:
                     return
-                if added > 0:
+                if added_svcs > 0:
                     self.filter_var.set("Detectado activo (PC)")
+                elif added_tasks > 0:
+                    self.filter_var.set("Tareas descubiertas (PC)")
                 self._force_scan_now()
-                self.status_bar.finish(True, f"Detección lista · {added} servicio(s) nuevo(s)" if added else "Sin servicios no esenciales fuera de la lista")
+                if total_new:
+                    self.status_bar.finish(True, f"Detección lista · +{added_svcs} servicio(s) y +{added_tasks} tarea(s)")
+                else:
+                    self.status_bar.finish(True, "Sin servicios ni tareas nuevas fuera del historial")
 
             self.root.after(0, _ui)
 
@@ -612,16 +749,21 @@ class AuditorApp:
                 self.items.append(AuditItem(key, name, cat, kind, path, val))
 
         for s in (arr("serviciosSistema") or ["DiagTrack", "DPS", "DoSvc", "MapsBroker", "SysMain", "WbioSrvc", "WerSvc"]) + arr("serviciosEliminar"):
+            self._script_service_names.add(s)
             add(s, get_service_category(s), "sys", val=4)
         for s in arr("serviciosSistemaWildcard"):
+            self._script_service_names.add(s)
             add(s, get_service_category(s), "wild", val=4)
         for s in arr("serviciosManual"):
+            self._script_service_names.add(s)
             add(s, get_service_category(s), "man", val=3)
         for s in arr("serviciosUsuario"):
+            self._script_service_names.add(s)
             add(s, get_service_category(s), "usr", val=4)
         for p in arr("widgetProcesos") + ["StoreExperienceHost", "SoftLandingTask", "SearchIndexer", "WinRAR", "CrossDeviceResume"]:
             add(p, "Proceso / App", "proc")
         for tp in arr("rutasTareas"):
+            self._script_task_paths.add(tp)
             add(tp, "Tarea Programada", "task")
         pol = re.search(r"\$politicas\s*=\s*@\(([\s\S]*?)\n\)", content, re.MULTILINE)
         if pol:
@@ -631,7 +773,7 @@ class AuditorApp:
     # --- Filtering / Sorting ---
     def _matches(self, it):
         q = "" if self._search_placeholder else self.search_var.get().strip().lower()
-        if q and q not in f"{it.nombre} {it.categoria} {it.estado} {it.impacto}".lower():
+        if q and q not in f"{it.nombre} {it.categoria} {it.estado} {it.descubierto} {it.impacto}".lower():
             return False
         flt = self.filter_var.get()
         if flt == "Todos":
@@ -642,6 +784,10 @@ class AuditorApp:
             return it.is_active_now
         if flt == "Todos los Servicios":
             return it.kind in ("sys", "wild", "man", "usr")
+        if flt == "Nuevos (últimas 24h)":
+            return it.first_seen_ts > 0 and (time.time() - it.first_seen_ts) <= 86400
+        if flt == "Nuevos (últimos 7 días)":
+            return it.first_seen_ts > 0 and (time.time() - it.first_seen_ts) <= 86400 * 7
         if flt == "Procesos / Apps":
             return it.kind == "proc"
         if flt == "Tareas / Registro":
@@ -668,7 +814,8 @@ class AuditorApp:
                 key_map = {
                     "nombre": lambda x: x.nombre.lower(), "categoria": lambda x: x.categoria.lower(),
                     "estado": lambda x: x.estado.lower(), "inicios": lambda x: x.inicios,
-                    "tiempo": lambda x: x.active_seconds, "ultimo": lambda x: x.ultimo_inicio,
+                    "tiempo": lambda x: x.active_seconds, "descubierto": lambda x: x.first_seen_ts,
+                    "ultimo": lambda x: x.ultimo_inicio,
                     "impacto": lambda x: x.impacto.lower(), "detalle": lambda x: x.detalle.lower(),
                 }
                 visible.sort(key=key_map[self._sort_col], reverse=self._sort_desc)
@@ -676,7 +823,7 @@ class AuditorApp:
                 self.tree.insert("", "end", iid=it.key, values=it.row_values(), tags=(self._tag_for(it, idx),))
 
     def _sort_by(self, col):
-        self._sort_desc = (not self._sort_desc) if self._sort_col == col else (col in ("inicios", "tiempo"))
+        self._sort_desc = (not self._sort_desc) if self._sort_col == col else (col in ("inicios", "tiempo", "descubierto"))
         self._sort_col = col
         self._populate_tree()
 
@@ -731,7 +878,10 @@ class AuditorApp:
     def _force_scan_now(self):
         def _worker():
             svcs, procs = get_all_services(), get_all_processes()
-            self.cached_tasks = query_scheduled_tasks([i.nombre for i in self.items if i.kind == "task"])
+            all_tasks = query_all_scheduled_tasks()
+            self._all_tasks_cache = all_tasks
+            self._all_tasks_lower = {k.lower(): v for k, v in all_tasks.items()}
+            self.cached_tasks = query_scheduled_tasks([i.nombre for i in self.items if i.kind == "task"], all_tasks=all_tasks)
             self.last_task_query = time.monotonic()
             with self.lock:
                 for it in self.items:
@@ -1031,7 +1181,11 @@ class AuditorApp:
                     f"Write-Output '[OK] Proceso bloqueado (IFEO): {exe_esc}'"
                 )
             elif it.kind == "task":
-                cmds.append(f"Get-ScheduledTask -TaskPath '{it.nombre.rstrip(chr(92))}\\*' -ErrorAction SilentlyContinue | Disable-ScheduledTask | Out-Null; Write-Output '[OK] Deshabilitada ruta: {it.nombre}'")
+                t_esc = it.nombre.replace("'", "''")
+                if it.nombre.endswith("\\"):
+                    cmds.append(f"Get-ScheduledTask -TaskPath '{t_esc.rstrip(chr(92))}\\*' -ErrorAction SilentlyContinue | Disable-ScheduledTask | Out-Null; Write-Output '[OK] Deshabilitada ruta: {t_esc}'")
+                else:
+                    cmds.append(f"schtasks.exe /Change /TN '{t_esc}' /DISABLE | Out-Null; Write-Output '[OK] Deshabilitada tarea: {t_esc}'")
             elif it.kind == "reg" and it.extra_path:
                 rn = re.sub(r"^HK(LM|CU):\\", r"HK\1\\", it.extra_path, flags=re.IGNORECASE)
                 v = int(it.expected_dword)
@@ -1075,7 +1229,11 @@ class AuditorApp:
                     f"Write-Output '[OK] Proceso desbloqueado (IFEO): {exe_esc}'"
                 )
             elif it.kind == "task":
-                cmds.append(f"Get-ScheduledTask -TaskPath '{it.nombre.rstrip(chr(92))}\\*' -ErrorAction SilentlyContinue | Enable-ScheduledTask | Out-Null; Write-Output '[OK] Habilitada ruta: {it.nombre}'")
+                t_esc = it.nombre.replace("'", "''")
+                if it.nombre.endswith("\\"):
+                    cmds.append(f"Get-ScheduledTask -TaskPath '{t_esc.rstrip(chr(92))}\\*' -ErrorAction SilentlyContinue | Enable-ScheduledTask | Out-Null; Write-Output '[OK] Habilitada ruta: {t_esc}'")
+                else:
+                    cmds.append(f"schtasks.exe /Change /TN '{t_esc}' /ENABLE | Out-Null; Write-Output '[OK] Habilitada tarea: {t_esc}'")
         self._run_batch(f"Habilitar {len(cmds)} elemento(s)", cmds)
 
     def _act_stop(self):
@@ -1131,9 +1289,16 @@ class AuditorApp:
                 self.last_scan = now
 
                 svcs, procs = get_all_services(), get_all_processes()
+                run_discovery = False
                 if now - self.last_task_query >= 4.0:
-                    self.cached_tasks = query_scheduled_tasks([i.nombre for i in self.items if i.kind == "task"])
+                    all_tasks = query_all_scheduled_tasks()
+                    self._all_tasks_cache = all_tasks
+                    self._all_tasks_lower = {k.lower(): v for k, v in all_tasks.items()}
+                    self.cached_tasks = query_scheduled_tasks([i.nombre for i in self.items if i.kind == "task"], all_tasks=all_tasks)
                     self.last_task_query = now
+                    if self._last_discovery_scan == 0.0 or (now - self._last_discovery_scan >= 30.0):
+                        self._last_discovery_scan = now
+                        run_discovery = True
                 hhmmss = time.strftime("%H:%M:%S")
 
                 with self.lock:
@@ -1157,6 +1322,8 @@ class AuditorApp:
                         it.is_re_enabled, it.estado, it.detalle = re_en, est, det
                         if self.guardian_on and active and not is_always and it.kind in ("sys", "wild", "usr", "proc"):
                             self._guardian_neutralize(it, svcs)
+                if run_discovery:
+                    self._auto_discover_and_persist(svcs, self._all_tasks_cache)
             time.sleep(1.0)
 
     def _eval_item(self, it, svcs, procs):
@@ -1186,6 +1353,15 @@ class AuditorApp:
                 return False, False, "Detenido (Bloqueado IFEO)", "IFEO Debugger activo"
             return False, False, "Detenido", "Sin procesos"
         if it.kind == "task":
+            if not it.nombre.endswith("\\"):
+                code = self._all_tasks_lower.get(it.nombre.lower())
+                if code is None:
+                    return False, False, "No instalado", "Tarea eliminada o ausente"
+                if code == "DIS":
+                    return False, False, "Deshabilitada", "Tarea deshabilitada"
+                if code == "RUN":
+                    return True, False, "ACTIVO (Tarea)", "En ejecución"
+                return False, False, "Habilitada", "Lista / programada"
             issues = self.cached_tasks.get(it.nombre, [])
             if not issues:
                 return False, False, "Deshabilitada", "Sin tareas activas"
@@ -1205,7 +1381,8 @@ class AuditorApp:
             inicios = sum(it.inicios for it in self.items)
             pending = sum(1 for it in self.items if it.estado == "Pendiente de reinicio")
 
-            if self.filter_var.get() in ("Con inicios (> 0)", "Activos ahora"):
+            if self._tree_needs_rebuild or self.filter_var.get() in ("Con inicios (> 0)", "Activos ahora", "Nuevos (últimas 24h)", "Nuevos (últimos 7 días)"):
+                self._tree_needs_rebuild = False
                 self._populate_tree()
             else:
                 for idx, key in enumerate(self.tree.get_children()):
@@ -1260,6 +1437,10 @@ class AuditorApp:
 
     def _force_exit(self):
         self.is_closing = True
+        try:
+            self.discovery_store.flush(force=True)
+        except Exception:
+            pass
         if hasattr(self, "_perf_shutdown") and self._perf_shutdown:
             self._perf_shutdown()
         self.root.destroy()
