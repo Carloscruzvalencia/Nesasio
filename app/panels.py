@@ -135,7 +135,7 @@ def make_scrollable(parent):
 def _load_terms_text(base_dir):
     proj_root = os.path.dirname(base_dir)
     blocks = []
-    for fname in ("LICENSE", "PRIVACY.md"):
+    for fname in ("LICENSE", "DISCLAIMER.md", "PRIVACY.md"):
         fpath = os.path.join(proj_root, fname)
         if not os.path.isfile(fpath):
             continue

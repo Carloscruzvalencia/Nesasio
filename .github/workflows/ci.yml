@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile-check all app modules
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path app -Filter *.py | ForEach-Object { $_.FullName }
+          python -B -m py_compile @files
+
+      - name: Run unit tests
+        shell: pwsh
+        env:
+          NESASIO_NO_ELEVATE: "1"
+        run: |
+          python -B tests/test_discovery_and_share.py
