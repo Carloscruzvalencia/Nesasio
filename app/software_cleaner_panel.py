@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import os
 import re
 import subprocess
@@ -26,6 +27,23 @@ from win_api import (
     scan_program_leftovers,
 )
 
+_LOG = logging.getLogger("nesasio")
+
+
+def _create_dark_tree(parent, cols_spec, selectmode="browse"):
+    wrap = tk.Frame(parent, bg=BG, highlightbackground=BORDER, highlightthickness=1)
+    wrap.pack(fill="both", expand=True, padx=12, pady=(0, 8))
+    cols = tuple(c[0] for c in cols_spec)
+    tv = ttk.Treeview(wrap, columns=cols, show="headings", style="Dark.Treeview", selectmode=selectmode)
+    for cid, heading, width, anchor in cols_spec:
+        tv.heading(cid, text=heading)
+        tv.column(cid, width=width, anchor=anchor)
+    vsb = ttk.Scrollbar(wrap, orient="vertical", command=tv.yview, style="Dark.Vertical.TScrollbar")
+    tv.configure(yscrollcommand=vsb.set)
+    tv.pack(side="left", fill="both", expand=True)
+    vsb.pack(side="right", fill="y")
+    return tv
+
 
 def _open_leftovers_dialog(root, base_dir, status_bar, prog_name, dirs, regs):
     win = tk.Toplevel(root)
@@ -39,27 +57,14 @@ def _open_leftovers_dialog(root, base_dir, status_bar, prog_name, dirs, regs):
     tk.Label(top, text=f"Restos detectados para: {prog_name}", bg=SURFACE, fg=TEXT, font=("Segoe UI", 10, "bold")).pack(side="left")
     tk.Label(top, text=f"{len(dirs)} carpetas · {len(regs)} claves", bg=ELEVATED, fg=WARN, font=("Consolas", 9), padx=8, pady=2).pack(side="right")
 
-    wrap = tk.Frame(win, bg=BG, highlightbackground=BORDER, highlightthickness=1)
-    wrap.pack(fill="both", expand=True, padx=12, pady=(0, 8))
-    tv = ttk.Treeview(wrap, columns=("kind", "path"), show="headings", style="Dark.Treeview", selectmode="extended")
-    tv.heading("kind", text="Tipo")
-    tv.heading("path", text="Ruta / Clave de Registro")
-    tv.column("kind", width=110, anchor="center")
-    tv.column("path", width=590, anchor="w")
-    vsb = ttk.Scrollbar(wrap, orient="vertical", command=tv.yview, style="Dark.Vertical.TScrollbar")
-    tv.configure(yscrollcommand=vsb.set)
-    tv.pack(side="left", fill="both", expand=True)
-    vsb.pack(side="right", fill="y")
-
+    tv = _create_dark_tree(win, [("kind", "Tipo", 110, "center"), ("path", "Ruta / Clave de Registro", 590, "w")], "extended")
     meta = {}
     for idx, d in enumerate(dirs):
-        iid = f"d_{idx}"
-        meta[iid] = ("dir", d)
-        tv.insert("", "end", iid=iid, values=("Carpeta", d))
+        meta[f"d_{idx}"] = ("dir", d)
+        tv.insert("", "end", iid=f"d_{idx}", values=("Carpeta", d))
     for idx, r in enumerate(regs):
-        iid = f"r_{idx}"
-        meta[iid] = ("reg", r)
-        tv.insert("", "end", iid=iid, values=("Registro", r))
+        meta[f"r_{idx}"] = ("reg", r)
+        tv.insert("", "end", iid=f"r_{idx}", values=("Registro", r))
     if meta:
         tv.selection_set(list(meta.keys()))
 
@@ -91,6 +96,30 @@ def _open_leftovers_dialog(root, base_dir, status_bar, prog_name, dirs, regs):
     make_btn(bar, "Eliminar restos seleccionados", wipe_selected, "danger", 12, 4, 9).pack(side="right")
 
 
+def _run_win32_uninstall(p, parent, root, base_dir, status_bar, on_rescan):
+    if not messagebox.askyesno("Desinstalar programa", f"¿Ejecutar el desinstalador de '{p['name']}' y buscar restos al finalizar?"):
+        return
+    cmd = p["uninstall"]
+    if cmd.lower().startswith("msiexec"):
+        cmd = re.sub(r"(?i)/I", "/X", cmd, count=1)
+    status_bar.start(f"Desinstalando {p['name']}")
+    ps = f"Write-Output 'Ejecutando desinstalador...'; Start-Process -FilePath 'cmd.exe' -ArgumentList '/c {cmd.replace(chr(39), chr(39)*2)}' -Wait"
+
+    def _done(ok, _log):
+        dirs, regs = scan_program_leftovers(p["name"], p["publisher"], p["install_loc"])
+
+        def _ui():
+            status_bar.finish(ok, f"{p['name']} · {len(dirs)} carpetas y {len(regs)} claves encontradas")
+            if parent.winfo_exists():
+                on_rescan()
+                if dirs or regs:
+                    _open_leftovers_dialog(root, base_dir, status_bar, p["name"], dirs, regs)
+
+        root.after(0, _ui)
+
+    run_ps_elevated(ps, visible=False, cwd=base_dir, on_done=_done)
+
+
 def build_win32_uninstaller_view(parent, root, base_dir, status_bar):
     """Monitor de programas Win32/MSI instalados + desinstalador con limpieza de restos."""
     top = tk.Frame(parent, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=8)
@@ -101,24 +130,12 @@ def build_win32_uninstaller_view(parent, root, base_dir, status_bar):
     lbl_cnt = tk.Label(top, text="Sin escanear", bg=ELEVATED, fg=MUTED, font=("Consolas", 9), padx=10, pady=3)
     lbl_cnt.pack(side="right")
 
-    wrap = tk.Frame(parent, bg=BG, highlightbackground=BORDER, highlightthickness=1)
-    wrap.pack(fill="both", expand=True, padx=12, pady=(0, 8))
-    tv = ttk.Treeview(wrap, columns=("name", "ver", "pub", "date"), show="headings", style="Dark.Treeview")
-    for cid, h, w, anc in [
-        ("name", "Programa instalado", 330, "w"),
-        ("ver", "Versión", 120, "center"),
-        ("pub", "Editor", 240, "w"),
-        ("date", "Fecha", 100, "center"),
-    ]:
-        tv.heading(cid, text=h)
-        tv.column(cid, width=w, anchor=anc)
-    vsb = ttk.Scrollbar(wrap, orient="vertical", command=tv.yview, style="Dark.Vertical.TScrollbar")
-    tv.configure(yscrollcommand=vsb.set)
-    tv.pack(side="left", fill="both", expand=True)
-    vsb.pack(side="right", fill="y")
+    tv = _create_dark_tree(parent, [
+        ("name", "Programa instalado", 330, "w"), ("ver", "Versión", 120, "center"),
+        ("pub", "Editor", 240, "w"), ("date", "Fecha", 100, "center"),
+    ])
     tv.tag_configure("e", background=BG, foreground=MUTED)
     tv.tag_configure("o", background=ZEBRA_ALT, foreground=MUTED)
-
     progs, prog_map = [], {}
 
     def render(*_):
@@ -142,14 +159,7 @@ def build_win32_uninstaller_view(parent, root, base_dir, status_bar):
 
         def worker():
             res = get_installed_win32_programs()
-
-            def _ui():
-                if parent.winfo_exists():
-                    progs[:] = res
-                    render()
-                status_bar.finish(True, f"Programas Win32 · {len(res)} instalados")
-
-            root.after(0, _ui)
+            root.after(0, lambda: (parent.winfo_exists() and (progs.__setitem__(slice(None), res), render()), status_bar.finish(True, f"Programas Win32 · {len(res)} instalados")))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -170,28 +180,7 @@ def build_win32_uninstaller_view(parent, root, base_dir, status_bar):
         if not sel or sel[0] not in prog_map:
             messagebox.showinfo("Sin selección", "Selecciona un programa para desinstalar.")
             return
-        p = prog_map[sel[0]]
-        if not messagebox.askyesno("Desinstalar programa", f"¿Ejecutar el desinstalador de '{p['name']}' y buscar restos al finalizar?"):
-            return
-        cmd = p["uninstall"]
-        if cmd.lower().startswith("msiexec"):
-            cmd = re.sub(r"(?i)/I", "/X", cmd, count=1)
-        status_bar.start(f"Desinstalando {p['name']}")
-        ps = f"Write-Output 'Ejecutando desinstalador...'; Start-Process -FilePath 'cmd.exe' -ArgumentList '/c {cmd.replace(chr(39), chr(39)*2)}' -Wait"
-
-        def _done(ok, _log):
-            dirs, regs = scan_program_leftovers(p["name"], p["publisher"], p["install_loc"])
-
-            def _ui():
-                status_bar.finish(ok, f"{p['name']} · {len(dirs)} carpetas y {len(regs)} claves encontradas")
-                if parent.winfo_exists():
-                    scan()
-                    if dirs or regs:
-                        _open_leftovers_dialog(root, base_dir, status_bar, p["name"], dirs, regs)
-
-            root.after(0, _ui)
-
-        run_ps_elevated(ps, visible=False, cwd=base_dir, on_done=_done)
+        _run_win32_uninstall(prog_map[sel[0]], parent, root, base_dir, status_bar, scan)
 
     bar = tk.Frame(parent, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=8)
     bar.pack(fill="x", padx=12, pady=(0, 8))
@@ -199,6 +188,30 @@ def build_win32_uninstaller_view(parent, root, base_dir, status_bar):
     make_btn(bar, "Escanear restos", scan_leftovers_only, "neutral", 10, 4, 9).pack(side="left")
     make_btn(bar, "Desinstalar + Limpiar restos", uninstall_and_clean, "danger", 12, 4, 9).pack(side="right")
     return scan
+
+
+def _query_winget_upgrades():
+    rows = []
+    try:
+        cp = subprocess.run(
+            ["winget.exe", "upgrade", "--accept-source-agreements"],
+            check=False, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=35, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        lines = cp.stdout.splitlines()
+        sep_idx = next((i for i, ln in enumerate(lines) if set(ln.strip()) == {"-"} and len(ln.strip()) >= 20), -1)
+        if sep_idx <= 0:
+            return rows
+        for ln in lines[sep_idx + 1:]:
+            low = ln.lower()
+            if not ln.strip() or "actualizaciones disponibles" in low or "upgrades available" in low:
+                continue
+            parts = re.split(r"\s{2,}", ln.strip())
+            if len(parts) >= 4 and "." in parts[1]:
+                rows.append((parts[0], parts[1], parts[2], parts[3]))
+    except (OSError, subprocess.SubprocessError) as exc:
+        _LOG.debug("winget upgrade failed: %s", exc)
+    return rows
 
 
 def build_winget_updater_view(parent, root, base_dir, status_bar):
@@ -209,48 +222,19 @@ def build_winget_updater_view(parent, root, base_dir, status_bar):
     lbl_cnt = tk.Label(top, text="Sin escanear", bg=ELEVATED, fg=MUTED, font=("Consolas", 9), padx=10, pady=3)
     lbl_cnt.pack(side="right")
 
-    wrap = tk.Frame(parent, bg=BG, highlightbackground=BORDER, highlightthickness=1)
-    wrap.pack(fill="both", expand=True, padx=12, pady=(0, 8))
-    tv = ttk.Treeview(wrap, columns=("name", "id", "cur", "avail"), show="headings", style="Dark.Treeview", selectmode="extended")
-    for cid, h, w, anc in [
-        ("name", "Aplicación", 270, "w"),
-        ("id", "ID Winget", 260, "w"),
-        ("cur", "Instalada", 130, "center"),
-        ("avail", "Disponible", 130, "center"),
-    ]:
-        tv.heading(cid, text=h)
-        tv.column(cid, width=w, anchor=anc)
-    vsb = ttk.Scrollbar(wrap, orient="vertical", command=tv.yview, style="Dark.Vertical.TScrollbar")
-    tv.configure(yscrollcommand=vsb.set)
-    tv.pack(side="left", fill="both", expand=True)
-    vsb.pack(side="right", fill="y")
+    tv = _create_dark_tree(parent, [
+        ("name", "Aplicación", 270, "w"), ("id", "ID Winget", 260, "w"),
+        ("cur", "Instalada", 130, "center"), ("avail", "Disponible", 130, "center"),
+    ], "extended")
     tv.tag_configure("e", background=BG, foreground=TEXT)
     tv.tag_configure("o", background=ZEBRA_ALT, foreground=TEXT)
-
     id_map = {}
 
     def scan_winget():
         status_bar.start("Buscando actualizaciones con Winget")
 
         def worker():
-            rows = []
-            try:
-                cp = subprocess.run(
-                    ["winget.exe", "upgrade", "--accept-source-agreements"],
-                    check=False, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                    timeout=35, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
-                lines = cp.stdout.splitlines()
-                sep_idx = next((i for i, ln in enumerate(lines) if set(ln.strip()) == {"-"} and len(ln.strip()) >= 20), -1)
-                if sep_idx > 0:
-                    for ln in lines[sep_idx + 1:]:
-                        if not ln.strip() or "actualizaciones disponibles" in ln.lower() or "upgrades available" in ln.lower():
-                            continue
-                        parts = re.split(r"\s{2,}", ln.strip())
-                        if len(parts) >= 4 and "." in parts[1]:
-                            rows.append((parts[0], parts[1], parts[2], parts[3]))
-            except (OSError, subprocess.SubprocessError):
-                rows = []
+            rows = _query_winget_upgrades()
 
             def _ui():
                 if not parent.winfo_exists():
@@ -273,11 +257,10 @@ def build_winget_updater_view(parent, root, base_dir, status_bar):
         if not sel:
             messagebox.showinfo("Sin selección", "Selecciona una o varias aplicaciones (Ctrl/Shift+clic).")
             return
-        cmds = []
-        for iid in sel:
-            nm, wid = id_map[iid]
-            we = wid.replace("'", "''")
-            cmds.append(f"Write-Output 'Actualizando: {nm.replace(chr(39), chr(39)*2)}'; winget.exe upgrade --id '{we}' --exact --silent --accept-package-agreements --accept-source-agreements")
+        cmds = [
+            f"Write-Output 'Actualizando: {id_map[iid][0].replace(chr(39), chr(39)*2)}'; winget.exe upgrade --id '{id_map[iid][1].replace(chr(39), chr(39)*2)}' --exact --silent --accept-package-agreements --accept-source-agreements"
+            for iid in sel
+        ]
         status_bar.start(f"Actualizando {len(sel)} aplicación(es)")
         run_ps_elevated(
             "\n".join(cmds), visible=False, cwd=base_dir,
@@ -293,9 +276,64 @@ def build_winget_updater_view(parent, root, base_dir, status_bar):
     return scan_winget
 
 
-def build_deep_cleaner_views(tab_large, tab_dups, tab_winsxs, root, base_dir, status_bar):
-    """Añade las 3 vistas avanzadas dentro del panel de Limpieza: Grandes, Duplicados SHA-256 y WinSxS."""
-    # --- 1. ARCHIVOS GRANDES ---
+def _find_large_files(folder, min_bytes):
+    found = []
+    for rdir, _ds, files in os.walk(folder):
+        for fn in files:
+            fp = os.path.join(rdir, fn)
+            try:
+                sz = os.path.getsize(fp)
+            except OSError as exc:
+                _LOG.debug("getsize skipped (%s): %s", fp, exc)
+                continue
+            if sz >= min_bytes:
+                found.append((sz, fp))
+    found.sort(key=lambda x: x[0], reverse=True)
+    return found
+
+
+def _hash_file_sha256(fp):
+    try:
+        h = hashlib.sha256()
+        with open(fp, "rb") as fh:
+            for chunk in iter(lambda: fh.read(131072), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except OSError as exc:
+        _LOG.debug("sha256 skipped (%s): %s", fp, exc)
+        return None
+
+
+def _find_duplicate_groups(folder):
+    by_size = defaultdict(list)
+    for rdir, _ds, files in os.walk(folder):
+        for fn in files:
+            fp = os.path.join(rdir, fn)
+            try:
+                sz = os.path.getsize(fp)
+            except OSError as exc:
+                _LOG.debug("dup getsize skipped (%s): %s", fp, exc)
+                continue
+            if sz >= 1024 * 1024:
+                by_size[sz].append(fp)
+
+    groups = []
+    for sz, paths in by_size.items():
+        if len(paths) < 2:
+            continue
+        by_hash = defaultdict(list)
+        for fp in paths:
+            digest = _hash_file_sha256(fp)
+            if digest:
+                by_hash[digest].append(fp)
+        for plist in by_hash.values():
+            if len(plist) > 1:
+                groups.append((sz, sorted(plist)))
+    groups.sort(key=lambda x: x[0] * (len(x[1]) - 1), reverse=True)
+    return groups
+
+
+def _build_large_files_tab(tab_large, root, status_bar):
     top_l = tk.Frame(tab_large, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=10, pady=8)
     top_l.pack(fill="x", padx=12, pady=(8, 8))
     l_dir = tk.StringVar(value=os.path.expanduser("~"))
@@ -306,17 +344,7 @@ def build_deep_cleaner_views(tab_large, tab_dups, tab_winsxs, root, base_dir, st
     tk.Label(top_l, text="Mín. MB", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(0, 4))
     tk.Spinbox(top_l, from_=10, to=10000, textvariable=l_mb, width=5, bg=BG, fg=TEXT, buttonbackground=ELEVATED, relief="flat", font=("Consolas", 9), highlightbackground=BORDER, highlightthickness=1).pack(side="left")
 
-    wrap_l = tk.Frame(tab_large, bg=BG, highlightbackground=BORDER, highlightthickness=1)
-    wrap_l.pack(fill="both", expand=True, padx=12, pady=(0, 8))
-    tv_l = ttk.Treeview(wrap_l, columns=("size", "path"), show="headings", style="Dark.Treeview", selectmode="extended")
-    tv_l.heading("size", text="Tamaño")
-    tv_l.heading("path", text="Ruta del archivo")
-    tv_l.column("size", width=110, anchor="e")
-    tv_l.column("path", width=620, anchor="w")
-    vsb_l = ttk.Scrollbar(wrap_l, orient="vertical", command=tv_l.yview, style="Dark.Vertical.TScrollbar")
-    tv_l.configure(yscrollcommand=vsb_l.set)
-    tv_l.pack(side="left", fill="both", expand=True)
-    vsb_l.pack(side="right", fill="y")
+    tv_l = _create_dark_tree(tab_large, [("size", "Tamaño", 110, "e"), ("path", "Ruta del archivo", 620, "w")], "extended")
     l_paths = {}
 
     def scan_large():
@@ -330,17 +358,7 @@ def build_deep_cleaner_views(tab_large, tab_dups, tab_winsxs, root, base_dir, st
         status_bar.start(f"Buscando archivos > {min_b // (1024*1024)} MB")
 
         def worker():
-            found = []
-            for rdir, _ds, files in os.walk(folder):
-                for fn in files:
-                    fp = os.path.join(rdir, fn)
-                    try:
-                        sz = os.path.getsize(fp)
-                        if sz >= min_b:
-                            found.append((sz, fp))
-                    except OSError:
-                        pass
-            found.sort(key=lambda x: x[0], reverse=True)
+            found = _find_large_files(folder, min_b)
 
             def _ui():
                 if not tab_large.winfo_exists():
@@ -367,8 +385,8 @@ def build_deep_cleaner_views(tab_large, tab_dups, tab_winsxs, root, base_dir, st
                 os.remove(l_paths[iid])
                 tv_l.delete(iid)
                 removed += 1
-            except OSError:
-                pass
+            except OSError as exc:
+                _LOG.debug("delete_large failed (%s): %s", iid, exc)
         status_bar.finish(True, f"Eliminados {removed} archivo(s) grandes")
 
     bar_l = tk.Frame(tab_large, bg=BG)
@@ -376,7 +394,8 @@ def build_deep_cleaner_views(tab_large, tab_dups, tab_winsxs, root, base_dir, st
     make_btn(bar_l, "Escanear archivos grandes", scan_large, "primary", 12, 4, 9).pack(side="left")
     make_btn(bar_l, "Eliminar seleccionados", delete_large, "danger", 12, 4, 9).pack(side="right")
 
-    # --- 2. DUPLICADOS (SHA-256) ---
+
+def _build_duplicates_tab(tab_dups, root, status_bar):
     top_d = tk.Frame(tab_dups, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=10, pady=8)
     top_d.pack(fill="x", padx=12, pady=(8, 8))
     d_dir = tk.StringVar(value=os.path.join(os.path.expanduser("~"), "Downloads"))
@@ -384,19 +403,7 @@ def build_deep_cleaner_views(tab_large, tab_dups, tab_winsxs, root, base_dir, st
     tk.Entry(top_d, textvariable=d_dir, bg=BG, fg=TEXT, insertbackground=TEXT, relief="flat", width=40, font=("Segoe UI", 9), highlightbackground=BORDER, highlightthickness=1).pack(side="left", ipady=3, padx=(0, 6))
     make_btn(top_d, "...", lambda: (d := filedialog.askdirectory()) and d_dir.set(d), "neutral", 6, 3, 9).pack(side="left")
 
-    wrap_d = tk.Frame(tab_dups, bg=BG, highlightbackground=BORDER, highlightthickness=1)
-    wrap_d.pack(fill="both", expand=True, padx=12, pady=(0, 8))
-    tv_d = ttk.Treeview(wrap_d, columns=("role", "size", "path"), show="headings", style="Dark.Treeview", selectmode="extended")
-    tv_d.heading("role", text="Tipo")
-    tv_d.heading("size", text="Tamaño")
-    tv_d.heading("path", text="Archivo duplicado")
-    tv_d.column("role", width=90, anchor="center")
-    tv_d.column("size", width=95, anchor="e")
-    tv_d.column("path", width=550, anchor="w")
-    vsb_d = ttk.Scrollbar(wrap_d, orient="vertical", command=tv_d.yview, style="Dark.Vertical.TScrollbar")
-    tv_d.configure(yscrollcommand=vsb_d.set)
-    tv_d.pack(side="left", fill="both", expand=True)
-    vsb_d.pack(side="right", fill="y")
+    tv_d = _create_dark_tree(tab_dups, [("role", "Tipo", 90, "center"), ("size", "Tamaño", 95, "e"), ("path", "Archivo duplicado", 550, "w")], "extended")
     tv_d.tag_configure("orig", background=BG, foreground=OK)
     tv_d.tag_configure("dup", background="#241D12", foreground=WARN)
     dup_map = {}
@@ -408,34 +415,7 @@ def build_deep_cleaner_views(tab_large, tab_dups, tab_winsxs, root, base_dir, st
         status_bar.start("Buscando duplicados (tamaño + SHA-256)")
 
         def worker():
-            by_size = defaultdict(list)
-            for rdir, _ds, files in os.walk(folder):
-                for fn in files:
-                    fp = os.path.join(rdir, fn)
-                    try:
-                        sz = os.path.getsize(fp)
-                        if sz >= 1024 * 1024:  # >= 1 MB
-                            by_size[sz].append(fp)
-                    except OSError:
-                        pass
-            groups = []
-            for sz, paths in by_size.items():
-                if len(paths) < 2:
-                    continue
-                by_hash = defaultdict(list)
-                for fp in paths:
-                    try:
-                        h = hashlib.sha256()
-                        with open(fp, "rb") as fh:
-                            for chunk in iter(lambda: fh.read(131072), b""):
-                                h.update(chunk)
-                        by_hash[h.hexdigest()].append(fp)
-                    except OSError:
-                        pass
-                for plist in by_hash.values():
-                    if len(plist) > 1:
-                        groups.append((sz, sorted(plist)))
-            groups.sort(key=lambda x: x[0] * (len(x[1]) - 1), reverse=True)
+            groups = _find_duplicate_groups(folder)
 
             def _ui():
                 if not tab_dups.winfo_exists():
@@ -457,9 +437,6 @@ def build_deep_cleaner_views(tab_large, tab_dups, tab_winsxs, root, base_dir, st
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def select_only_dups():
-        tv_d.selection_set([iid for iid, (is_dup, _) in dup_map.items() if is_dup])
-
     def delete_dups():
         sel = tv_d.selection()
         if not sel or not messagebox.askyesno("Eliminar duplicados", f"¿Eliminar permanentemente {len(sel)} archivo(s)?"):
@@ -471,17 +448,18 @@ def build_deep_cleaner_views(tab_large, tab_dups, tab_winsxs, root, base_dir, st
                 tv_d.delete(iid)
                 dup_map.pop(iid, None)
                 removed += 1
-            except OSError:
-                pass
+            except OSError as exc:
+                _LOG.debug("delete_dups failed (%s): %s", iid, exc)
         status_bar.finish(True, f"Eliminados {removed} duplicado(s)")
 
     bar_d = tk.Frame(tab_dups, bg=BG)
     bar_d.pack(fill="x", padx=12, pady=(0, 10))
     make_btn(bar_d, "Escanear duplicados", scan_dups, "primary", 12, 4, 9).pack(side="left", padx=(0, 6))
-    make_btn(bar_d, "Seleccionar solo copias", select_only_dups, "neutral", 10, 4, 9).pack(side="left")
+    make_btn(bar_d, "Seleccionar solo copias", lambda: tv_d.selection_set([iid for iid, (is_dup, _) in dup_map.items() if is_dup]), "neutral", 10, 4, 9).pack(side="left")
     make_btn(bar_d, "Eliminar seleccionados", delete_dups, "danger", 12, 4, 9).pack(side="right")
 
-    # --- 3. CACHÉ WINSXS (DISM) ---
+
+def _build_winsxs_tab(tab_winsxs, root, base_dir, status_bar):
     box_w = tk.Frame(tab_winsxs, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=14, pady=12)
     box_w.pack(fill="both", expand=True, padx=12, pady=(8, 8))
     tk.Label(box_w, text="Almacén de componentes de Windows (WinSxS)", bg=SURFACE, fg=TEXT, font=("Segoe UI", 10, "bold")).pack(anchor="w")
@@ -503,6 +481,7 @@ def build_deep_cleaner_views(tab_large, tab_dups, tab_winsxs, root, base_dir, st
                     txt_w.insert("1.0", log_txt or "(Sin salida)")
                     txt_w.config(state="disabled")
                 status_bar.finish(ok, f"{action_title} completado" if ok else f"{action_title} con errores")
+
             root.after(0, _ui)
 
         run_ps_elevated(f"dism.exe /Online /Cleanup-Image {arg}", visible=False, cwd=base_dir, on_done=_done, on_progress=lambda ln: root.after(0, lambda: status_bar.update_detail(ln)))
@@ -511,3 +490,10 @@ def build_deep_cleaner_views(tab_large, tab_dups, tab_winsxs, root, base_dir, st
     bar_w.pack(fill="x", padx=12, pady=(0, 10))
     make_btn(bar_w, "Analizar WinSxS", lambda: run_dism("Analizando WinSxS (DISM)", "/AnalyzeComponentStore"), "neutral", 12, 4, 9).pack(side="left")
     make_btn(bar_w, "Limpiar WinSxS (StartComponentCleanup)", lambda: run_dism("Limpiando WinSxS (DISM)", "/StartComponentCleanup"), "primary", 14, 4, 9).pack(side="right")
+
+
+def build_deep_cleaner_views(tab_large, tab_dups, tab_winsxs, root, base_dir, status_bar):
+    """Añade las 3 vistas avanzadas dentro del panel de Limpieza: Grandes, Duplicados SHA-256 y WinSxS."""
+    _build_large_files_tab(tab_large, root, status_bar)
+    _build_duplicates_tab(tab_dups, root, status_bar)
+    _build_winsxs_tab(tab_winsxs, root, base_dir, status_bar)

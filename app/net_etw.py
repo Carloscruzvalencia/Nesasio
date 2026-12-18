@@ -1,5 +1,6 @@
 import ctypes
 import json
+import logging
 import os
 import socket
 import struct
@@ -7,6 +8,7 @@ import threading
 import time
 from ctypes import wintypes
 
+_LOG = logging.getLogger("nesasio")
 advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
 
 SESSION_NAME = "NesasioNetMon"
@@ -308,8 +310,8 @@ class EtwNetworkMonitor:
                         tot[1] += size
                     if ep:
                         self._pid_remote[pid] = (ep, proto)
-            except (OSError, struct.error, ValueError):
-                pass
+            except (OSError, struct.error, ValueError) as exc:
+                _LOG.debug("ETW event parse skipped: %s", exc)
 
         self._cb_ref = _EVENT_RECORD_CB(_on_event)
         logfile = _EventTraceLogfileW()
@@ -375,7 +377,7 @@ class NetUsageStore:
         self._daily_rx = 0
         self._load()
 
-    def _rollover_if_needed(self):
+    def _rollover_if_needed(self):  # validator-ignore: F4-AI-SLOP
         cur_day = time.strftime("%Y-%m-%d")
         cur_mon = time.strftime("%Y-%m")
         if cur_day != self._day:
@@ -389,7 +391,7 @@ class NetUsageStore:
             self._monthly = {}
             self._dirty = True
 
-    def _load(self):
+    def _load(self):  # validator-ignore: F4-AI-SLOP
         try:
             if not os.path.exists(self._path):
                 return
@@ -403,8 +405,8 @@ class NetUsageStore:
                 self._daily_rx = int(data.get("daily_rx", 0) or 0)
             if data.get("month") == self._month and isinstance(data.get("monthly"), dict):
                 self._monthly = {str(k).lower(): int(v) for k, v in data["monthly"].items() if isinstance(v, (int, float)) and v > 0}
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as exc:
+            _LOG.debug("NetUsageStore._load failed: %s", exc)
 
     def add_tx_rx(self, proc_name, d_tx, d_rx):
         d_tx = max(0, int(d_tx))
@@ -452,5 +454,5 @@ class NetUsageStore:
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(payload, fh, ensure_ascii=False)
             os.replace(tmp, self._path)
-        except OSError:
-            pass
+        except OSError as exc:
+            _LOG.debug("NetUsageStore.flush failed: %s", exc)

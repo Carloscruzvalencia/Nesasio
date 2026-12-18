@@ -3,6 +3,7 @@ import ctypes
 import fnmatch
 import io
 import json
+import logging
 import os
 import socket
 import ssl
@@ -14,6 +15,7 @@ import threading
 import winreg
 from ctypes import wintypes
 
+_LOG = logging.getLogger("nesasio")
 advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
@@ -350,8 +352,8 @@ def run_ps_elevated(ps_code, visible=False, cwd=None, on_done=None, on_progress=
         for p in paths:
             try:
                 os.remove(p)
-            except OSError:
-                pass
+            except OSError as exc:
+                _LOG.debug("Temp cleanup skipped (%s): %s", p, exc)
 
     if not shell32.ShellExecuteExW(ctypes.byref(sei)):
         _cleanup(log_path, ps_path)
@@ -615,10 +617,10 @@ def folder_size_bytes(path, pattern=None):
                     continue
                 try:
                     total += os.path.getsize(os.path.join(root_dir, fn))
-                except OSError:
-                    pass
-    except OSError:
-        pass
+                except OSError as exc:
+                    _LOG.debug("getsize skipped: %s", exc)
+    except OSError as exc:
+        _LOG.debug("folder_size_bytes walk skipped (%s): %s", path, exc)
     return total
 
 
@@ -656,15 +658,6 @@ user32.GetForegroundWindow.argtypes = []
 user32.GetForegroundWindow.restype = wintypes.HWND
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 user32.GetWindowThreadProcessId.restype = wintypes.DWORD
-
-
-def get_foreground_pid():
-    hwnd = user32.GetForegroundWindow()
-    if not hwnd:
-        return 0
-    pid = wintypes.DWORD(0)
-    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    return int(pid.value)
 
 
 def get_process_priority(pid):
@@ -894,148 +887,20 @@ def get_process_gpu_usage():
     return by_pid
 
 
-def get_installed_win32_programs():
-    """Lee programas Win32/MSI instalados desde las ramas Uninstall del Registro."""
-    roots = [
-        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
-        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
-        (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
-    ]
-    seen, out = set(), []
-    for hive, sub in roots:
-        try:
-            with winreg.OpenKey(hive, sub) as k:
-                i = 0
-                while True:
-                    try:
-                        sk_name = winreg.EnumKey(k, i)
-                        i += 1
-                    except OSError:
-                        break
-                    try:
-                        with winreg.OpenKey(k, sk_name) as sk:
-                            def _rv(nm, key=sk):
-                                try:
-                                    v, _ = winreg.QueryValueEx(key, nm)
-                                    return str(v).strip() if v is not None else ""
-                                except OSError:
-                                    return ""
+import win_programs as _win_programs  # noqa: E402
 
-                            if _rv("SystemComponent") == "1" or _rv("ParentKeyName"):
-                                continue
-                            name = _rv("DisplayName")
-                            uninst = _rv("QuietUninstallString") or _rv("UninstallString")
-                            if not name or not uninst:
-                                continue
-                            dedup = name.lower()
-                            if dedup in seen:
-                                continue
-                            seen.add(dedup)
-                            out.append({
-                                "name": name,
-                                "version": _rv("DisplayVersion") or "-",
-                                "publisher": _rv("Publisher") or "-",
-                                "date": _rv("InstallDate") or "-",
-                                "install_loc": _rv("InstallLocation"),
-                                "uninstall": uninst,
-                            })
-                    except OSError:
-                        continue
-        except OSError:
-            continue
-    out.sort(key=lambda x: x["name"].lower())
-    return out
+
+def get_installed_win32_programs():
+    return _win_programs.get_installed_win32_programs()
 
 
 def scan_program_leftovers(display_name, publisher="", install_loc=""):
-    """Busca carpetas y claves de registro huérfanas tras desinstalar un programa Win32."""
-    tokens = []
-    clean = "".join(ch if ch.isalnum() or ch == " " else " " for ch in display_name).strip()
-    if len(clean) >= 4:
-        tokens.append(clean.lower())
-    parts = [p for p in clean.split() if len(p) >= 4 and p.lower() not in {"microsoft", "windows", "update", "setup", "runtime", "driver", "client", "edition", "studio"}]
-    if parts:
-        tokens.append(parts[0].lower())
-    pub_clean = "".join(ch if ch.isalnum() or ch == " " else " " for ch in (publisher or "")).strip().lower()
-    if len(pub_clean) >= 5 and pub_clean not in {"microsoft corporation", "microsoft", "unknown"}:
-        tokens.append(pub_clean.split()[0])
-    tokens = list(dict.fromkeys(tokens))
-
-    found_dirs = []
-    if install_loc and os.path.isdir(install_loc):
-        found_dirs.append(os.path.normpath(install_loc))
-
-    search_roots = [
-        os.environ.get("LOCALAPPDATA", ""),
-        os.environ.get("APPDATA", ""),
-        os.environ.get("PROGRAMDATA", r"C:\ProgramData"),
-        os.environ.get("PROGRAMFILES", r"C:\Program Files"),
-        os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
-    ]
-    protected_dirs = {"microsoft", "windows", "windowsapps", "packages", "temp", "common files", "internet explorer", "windows defender", "windows nt", "windows security", "deter"}
-    for root_dir in search_roots:
-        if not root_dir or not os.path.isdir(root_dir):
-            continue
-        try:
-            for entry in os.scandir(root_dir):
-                if not entry.is_dir():
-                    continue
-                low = entry.name.lower()
-                if low in protected_dirs:
-                    continue
-                if any(t in low for t in tokens):
-                    norm = os.path.normpath(entry.path)
-                    if norm not in found_dirs:
-                        found_dirs.append(norm)
-        except OSError:
-            continue
-
-    found_regs = []
-    for hive, hive_lbl in [(winreg.HKEY_CURRENT_USER, "HKCU"), (winreg.HKEY_LOCAL_MACHINE, "HKLM")]:
-        try:
-            with winreg.OpenKey(hive, "SOFTWARE") as k:
-                i = 0
-                while True:
-                    try:
-                        sk = winreg.EnumKey(k, i)
-                        i += 1
-                    except OSError:
-                        break
-                    low = sk.lower()
-                    if low in protected_dirs or low in {"classes", "policies", "clients", "registeredapplications", "wow6432node"}:
-                        continue
-                    if any(t in low for t in tokens):
-                        found_regs.append(f"{hive_lbl}\\SOFTWARE\\{sk}")
-        except OSError:
-            continue
-
-    return found_dirs[:30], found_regs[:20]
+    return _win_programs.scan_program_leftovers(display_name, publisher, install_loc)
 
 
 def load_deter_config(base_dir):
-    path = os.path.join(base_dir, "nesasio_config.json")
-    default = {
-        "terms_accepted_v1": False,
-        "always_stop_keys": [],
-        "probalance_on": False,
-        "probalance_threshold": 65,
-        "cpu_rules": {},
-    }
-    try:
-        if os.path.exists(path):
-            with open(path, encoding="utf-8") as fh:
-                data = json.load(fh)
-            if isinstance(data, dict):
-                default.update(data)
-    except (OSError, ValueError):
-        pass
-    return default
+    return _win_programs.load_deter_config(base_dir)
 
 
 def save_deter_config(base_dir, cfg):
-    path = os.path.join(base_dir, "nesasio_config.json")
-    try:
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump(cfg, fh, indent=2, ensure_ascii=False)
-    except OSError:
-        pass
+    return _win_programs.save_deter_config(base_dir, cfg)

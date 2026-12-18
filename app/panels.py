@@ -1,29 +1,18 @@
+import logging
 import os
-import re
-import subprocess
 import threading
-import time
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import ttk
 
 from catalogs import (
-    APPX_CATALOG,
     CLOUD_SYNC_SERVICES,
     CRITICAL_NET_SERVICES,
-    TWEAKS_CATALOG,
-    check_tweak_applied,
     get_item_impact,
     get_net_sync_status,
-    is_appx_installed,
 )
-from win_api import (
-    folder_size_bytes,
-    format_bytes,
-    is_admin,
-    query_ci_events,
-    query_installed_appx,
-    run_ps_elevated,
-)
+from win_api import query_ci_events
+
+_LOG = logging.getLogger("nesasio")
 
 # Paleta Windows 11 Mica Dark (Zero AI Slop)
 BG = "#0F1115"
@@ -78,8 +67,8 @@ def build_window_icon(base_dir=None):
         if os.path.isfile(png):
             try:
                 return tk.PhotoImage(file=png)
-            except tk.TclError:
-                pass
+            except tk.TclError as exc:
+                _LOG.debug("icon_64.png load skipped: %s", exc)
     img = tk.PhotoImage(width=32, height=32)
     img.put(BG, to=(0, 0, 32, 32))
     img.put(BORDER, to=(0, 0, 32, 1))
@@ -100,14 +89,14 @@ def apply_window_icon(win, base_dir):
     if os.path.isfile(ico):
         try:
             win.iconbitmap(default=ico)
-        except tk.TclError:
-            pass
+        except tk.TclError as exc:
+            _LOG.debug("iconbitmap skipped: %s", exc)
     try:
         img = build_window_icon(base_dir)
         win.iconphoto(True, img)
         win._icon_ref = img
-    except tk.TclError:
-        pass
+    except tk.TclError as exc:
+        _LOG.debug("iconphoto skipped: %s", exc)
 
 
 class GlobalStatusBar:
@@ -126,7 +115,7 @@ class GlobalStatusBar:
         pass
 
 
-def _make_scrollable(parent):
+def make_scrollable(parent):
     wrap = tk.Frame(parent, bg=BG, highlightbackground=BORDER, highlightthickness=1)
     wrap.pack(fill="both", expand=True, padx=12, pady=(0, 8))
     canvas = tk.Canvas(wrap, bg=BG, highlightthickness=0, bd=0)
@@ -143,6 +132,29 @@ def _make_scrollable(parent):
     return inner
 
 
+def _load_terms_text(base_dir):
+    proj_root = os.path.dirname(base_dir)
+    blocks = []
+    for fname in ("LICENSE", "PRIVACY.md"):
+        fpath = os.path.join(proj_root, fname)
+        if not os.path.isfile(fpath):
+            continue
+        try:
+            with open(fpath, encoding="utf-8", errors="ignore") as fh:
+                blocks.append(fh.read().strip())
+        except OSError as exc:
+            _LOG.debug("Could not read %s: %s", fname, exc)
+    if not blocks:
+        blocks.append(
+            "RELEVO EXPRESO DE RESPONSABILIDAD (MIT LICENSE)\n\n"
+            "Nesasio realiza cambios administrativos avanzados en Windows (servicios, Registro, tareas programadas, "
+            "Firewall, drivers y procesos). El uso de este software se realiza bajo tu exclusiva responsabilidad.\n\n"
+            "PRIVACIDAD Y HONESTIDAD:\n"
+            "Esta aplicación es 100 % local, no recopila datos personales, no incluye telemetría ni rastreadores."
+        )
+    return ("\n\n" + ("─" * 68) + "\n\n").join(blocks).strip()
+
+
 def show_terms_gate(root, base_dir):
     """Aviso legal y relevo de responsabilidad obligatorio de una sola vez antes de abrir la app."""
     accepted = [False]
@@ -150,16 +162,11 @@ def show_terms_gate(root, base_dir):
     win.title("Nesasio — Aviso Legal y Relevo de Responsabilidad")
     win.configure(bg=BG)
     apply_window_icon(win, base_dir)
-
-    # Ajustar y centrar dentro de la pantalla real del usuario
     win.update_idletasks()
     w = min(740, max(620, win.winfo_screenwidth() - 80))
     h = min(560, max(460, win.winfo_screenheight() - 100))
-    sx = max(0, (win.winfo_screenwidth() - w) // 2)
-    sy = max(0, (win.winfo_screenheight() - h) // 2)
-    win.geometry(f"{w}x{h}+{sx}+{sy}")
+    win.geometry(f"{w}x{h}+{max(0, (win.winfo_screenwidth() - w) // 2)}+{max(0, (win.winfo_screenheight() - h) // 2)}")
     win.minsize(620, 440)
-    win.resizable(True, True)
     win.attributes("-topmost", True)
 
     hdr = tk.Frame(win, bg=SURFACE, padx=16, pady=12)
@@ -169,58 +176,30 @@ def show_terms_gate(root, base_dir):
         try:
             win._logo_ref = tk.PhotoImage(file=logo_path)
             tk.Label(hdr, image=win._logo_ref, bg=SURFACE).pack(side="left", padx=(0, 12))
-        except tk.TclError:
-            pass
+        except tk.TclError as exc:
+            _LOG.debug("logo_32.png load skipped: %s", exc)
     hdr_txt = tk.Frame(hdr, bg=SURFACE)
     hdr_txt.pack(side="left")
     tk.Label(hdr_txt, text="Nesasio — Aviso Legal, Relevo de Responsabilidad y Privacidad", bg=SURFACE, fg=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")
     tk.Label(hdr_txt, text="Debes leer y aceptar estas condiciones una única vez para utilizar Nesasio.", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(2, 0))
     tk.Frame(win, bg=BORDER, height=1).pack(fill="x")
 
-    # Cargar LICENSE + PRIVACY.md del proyecto con fallback integrado
-    proj_root = os.path.dirname(base_dir)
-    blocks = []
-    for fname in ("LICENSE", "PRIVACY.md"):
-        fpath = os.path.join(proj_root, fname)
-        if os.path.isfile(fpath):
-            try:
-                with open(fpath, encoding="utf-8", errors="ignore") as fh:
-                    blocks.append(fh.read().strip())
-            except OSError:
-                pass
-    if not blocks:
-        blocks.append(
-            "RELEVO EXPRESO DE RESPONSABILIDAD (MIT LICENSE)\n\n"
-            "Auditor Deter realiza cambios administrativos avanzados en Windows (servicios, Registro, tareas programadas, "
-            "Firewall, drivers y procesos). El uso de este software se realiza bajo tu exclusiva responsabilidad.\n\n"
-            "Los autores y colaboradores quedan expresamente exentos de cualquier responsabilidad legal, civil, económica "
-            "o técnica por pérdida de datos, inestabilidad o fallos del sistema.\n\n"
-            "PRIVACIDAD Y HONESTIDAD:\n"
-            "Esta aplicación es 100 % local, no recopila datos personales, no incluye telemetría ni rastreadores y no "
-            "extrae ni usa información del usuario para entrenar modelos de IA."
-        )
-    full_text = "\n\n" + ("\n\n" + ("─" * 68) + "\n\n").join(blocks) + "\n"
-
     ack_var = tk.BooleanVar(value=False)
 
     def _on_toggle():
-        if ack_var.get():
-            btn_accept.config(state="normal", bg=ACCENT, fg="#FFFFFF", cursor="hand2")
-        else:
-            btn_accept.config(state="disabled", bg=ELEVATED, fg=DIM, cursor="arrow")
+        on = ack_var.get()
+        btn_accept.config(state="normal" if on else "disabled", bg=ACCENT if on else ELEVATED, fg="#FFFFFF" if on else DIM, cursor="hand2" if on else "arrow")
 
     def _on_accept():
-        if not ack_var.get():
-            return
-        accepted[0] = True
-        win.destroy()
+        if ack_var.get():
+            accepted[0] = True
+            win.destroy()
 
     def _on_reject(_e=None):
         accepted[0] = False
         if win.winfo_exists():
             win.destroy()
 
-    # Empaquetar primero el footer y la casilla abajo (side="bottom") para que NUNCA queden ocultos
     foot = tk.Frame(win, bg=SURFACE, padx=16, pady=10)
     foot.pack(side="bottom", fill="x")
     tk.Frame(win, bg=BORDER, height=1).pack(side="bottom", fill="x")
@@ -234,9 +213,8 @@ def show_terms_gate(root, base_dir):
     tk.Checkbutton(
         chk_box,
         text="He leído y acepto la Licencia, el Relevo de Responsabilidad y el Acuerdo de Privacidad.\nAsumo bajo mi exclusiva responsabilidad los cambios que realice en mi sistema.",
-        variable=ack_var, command=_on_toggle,
-        bg=BG, fg=TEXT, selectcolor=SURFACE, activebackground=BG, activeforeground=TEXT,
-        font=("Segoe UI", 9, "bold"), justify="left", anchor="w", cursor="hand2",
+        variable=ack_var, command=_on_toggle, bg=BG, fg=TEXT, selectcolor=SURFACE,
+        activebackground=BG, activeforeground=TEXT, font=("Segoe UI", 9, "bold"), justify="left", anchor="w", cursor="hand2",
     ).pack(fill="x", anchor="w")
 
     txt_wrap = tk.Frame(win, bg=BG, highlightbackground=BORDER, highlightthickness=1)
@@ -244,7 +222,7 @@ def show_terms_gate(root, base_dir):
     txt = tk.Text(txt_wrap, bg=SURFACE, fg=TEXT, font=("Consolas", 9), wrap="word", relief="flat", padx=12, pady=10, highlightthickness=0, height=10)
     vsb = tk.Scrollbar(txt_wrap, orient="vertical", command=txt.yview, bg=BORDER, troughcolor=BG, activebackground="#3A4152", relief="flat", bd=0, width=10)
     txt.configure(yscrollcommand=vsb.set)
-    txt.insert("1.0", full_text.strip())
+    txt.insert("1.0", _load_terms_text(base_dir))
     txt.config(state="disabled")
     txt.pack(side="left", fill="both", expand=True)
     vsb.pack(side="right", fill="y")
@@ -259,24 +237,25 @@ def show_terms_gate(root, base_dir):
 
 def show_help_guide(root):
     win = tk.Toplevel(root)
-    win.title("Guía rápida — Auditor Deter")
+    win.title("Guía rápida — Nesasio")
     win.geometry("640x400")
     win.configure(bg=BG)
     tk.Label(win, text="Guía rápida", bg=BG, fg=TEXT, font=("Segoe UI", 13, "bold"), pady=12, padx=16).pack(anchor="w")
     guide = (
         "1. Qué hace esta aplicación\n"
         "   Vigila servicios, procesos, tareas y políticas de Windows en tiempo real.\n"
-        "   Si algo desactivado vuelve a iniciarse, suma +1 en Inicios y cuenta su Tiempo activo.\n\n"
+        "   Guarda la fecha de descubrimiento de cada tarea/servicio para detectar cambios recientes.\n\n"
         "2. Código de colores\n"
         "   • Gris neutro: detenido o bloqueado correctamente.\n"
         "   • Ámbar: pendiente de reinicio o re-habilitado.\n"
         "   • Rojo: activo ahora o política alterada.\n\n"
-        "3. Acciones en lote\n"
-        "   Filtra por categoría o 'Activos ahora', usa 'Seleccionar todos' (o Ctrl/Shift+clic) y pulsa 'Deshabilitar'.\n\n"
+        "3. Acciones en lote y catálogo comunitario\n"
+        "   Filtra por categoría, 'Activos ahora' o 'Nuevos (últimas 24h)'.\n"
+        "   Usa 'Compartir GitHub' para aportar voluntariamente servicios/tareas sanitizados.\n\n"
         "4. Pestañas\n"
-        "   • Auditoría: vigilancia y control en vivo de servicios y políticas.\n"
-        "   • Identificadores: Top de procesos por Handles y RAM con reinicio de Explorer.\n"
-        "   • Tweaks: ajustes de rendimiento/privacidad con Guardián automático."
+        "   • Rendimiento: Red TCP/UDP, Disco E/S, Handles, CPU, GPU y RAM.\n"
+        "   • Auditoría: vigilancia y control en vivo de servicios, tareas y políticas.\n"
+        "   • Tweaks y Apps: ajustes de sistema, desinstalador y actualizador Winget."
     )
     txt = tk.Text(win, bg=SURFACE, fg=TEXT, font=("Segoe UI", 9), relief="flat", wrap="word", padx=14, pady=12)
     txt.pack(fill="both", expand=True, padx=16, pady=(0, 16))
@@ -326,10 +305,7 @@ def open_net_sac_panel(root, callbacks):
             return
         st_ci, cip_txt, cip_active = callbacks["get_ci_text"]()
         lbl_ci.config(text=f"Estado: {st_ci}  {cip_txt}", fg=OK if "Libre" in st_ci else (DANGER if "Estricto" in st_ci else WARN))
-        if cip_active and "Deshabilitado" in st_ci:
-            btn_force.pack(side="left", padx=(0, 8))
-        else:
-            btn_force.pack_forget()
+        btn_force.pack(side="left", padx=(0, 8)) if (cip_active and "Deshabilitado" in st_ci) else btn_force.pack_forget()
         st_net, net_det, net_fg = callbacks["get_net_text"]()
         lbl_net.config(text=f"Estado: {st_net}  {net_det}", fg=net_fg)
 
@@ -397,863 +373,20 @@ def show_net_details(root):
 
 
 def open_cleaner_panel(root, base_dir, status_bar):
-    from software_cleaner_panel import build_deep_cleaner_views
-
-    win = tk.Toplevel(root)
-    win.title("Limpieza del Sistema")
-    win.geometry("860x560")
-    win.minsize(760, 500)
-    win.configure(bg=BG)
-
-    nav = tk.Frame(win, bg=SURFACE, padx=12)
-    nav.pack(fill="x")
-    c_btns, c_lines, c_frames = {}, {}, {}
-
-    def switch_c(tid):
-        for k, fr in c_frames.items():
-            if k == tid:
-                fr.pack(fill="both", expand=True)
-                c_btns[k].config(fg=TEXT)
-                c_lines[k].config(bg=ACCENT)
-            else:
-                fr.pack_forget()
-                c_btns[k].config(fg=MUTED)
-                c_lines[k].config(bg=SURFACE)
-
-    for tid, lbl in [("quick", "Limpieza rápida y Auto"), ("large", "Archivos grandes"), ("dups", "Duplicados (SHA-256)"), ("winsxs", "Caché WinSxS")]:
-        box = tk.Frame(nav, bg=SURFACE)
-        box.pack(side="left", padx=(0, 4))
-        b = tk.Button(box, text=lbl, command=lambda t=tid: switch_c(t), bg=SURFACE, fg=MUTED, activebackground=SURFACE, activeforeground=TEXT, relief="flat", bd=0, highlightthickness=0, padx=12, pady=7, font=("Segoe UI", 9, "bold"), cursor="hand2")
-        b.pack()
-        ln = tk.Frame(box, bg=SURFACE, height=2)
-        ln.pack(fill="x")
-        c_btns[tid], c_lines[tid] = b, ln
-    tk.Frame(win, bg=BORDER, height=1).pack(fill="x")
-
-    c_body = tk.Frame(win, bg=BG)
-    c_body.pack(fill="both", expand=True)
-    for tid in ("quick", "large", "dups", "winsxs"):
-        c_frames[tid] = tk.Frame(c_body, bg=BG)
-    q_tab = c_frames["quick"]
-
-    top = tk.Frame(q_tab, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=10)
-    top.pack(fill="x", padx=12, pady=(10, 8))
-    tk.Label(top, text="Categorías a limpiar", bg=SURFACE, fg=TEXT, font=("Segoe UI", 10, "bold")).pack(side="left")
-    lbl_total = tk.Label(top, text="Calculando...", bg=SURFACE, fg=MUTED, font=("Consolas", 9))
-    lbl_total.pack(side="right")
-
-    wd = os.environ.get("WINDIR", r"C:\Windows")
-    la = os.environ.get("LOCALAPPDATA", "")
-    pd = os.environ.get("PROGRAMDATA", r"C:\ProgramData")
-    cleaners = [
-        ("temp", "Clean Temporary Files", "Temporales de usuario y Windows\\Temp", [(os.environ.get("TEMP", ""), None), (os.path.join(wd, "Temp"), None)],
-         "Remove-Item -Path \"$env:TEMP\\*\", \"$env:WINDIR\\Temp\\*\" -Recurse -Force -ErrorAction SilentlyContinue"),
-        ("prefetch", "Clean Prefetch Files", "Archivos en C:\\Windows\\Prefetch", [(os.path.join(wd, "Prefetch"), None)],
-         "Remove-Item -Path \"$env:WINDIR\\Prefetch\\*\" -Recurse -Force -ErrorAction SilentlyContinue"),
-        ("recycle", "Empty Recycle Bin", "Vacía permanentemente la Papelera", [], "Clear-RecycleBin -Force -ErrorAction SilentlyContinue"),
-        ("wucache", "Clean Windows Update Cache", "C:\\Windows\\SoftwareDistribution\\Download", [(os.path.join(wd, "SoftwareDistribution", "Download"), None)],
-         ("$r = ((Get-Service wuauserv -ErrorAction SilentlyContinue).Status -eq 'Running'); Stop-Service wuauserv,bits -Force -ErrorAction SilentlyContinue; "
-          "Remove-Item -Path \"$env:WINDIR\\SoftwareDistribution\\Download\\*\" -Recurse -Force -ErrorAction SilentlyContinue; if ($r) { Start-Service wuauserv -ErrorAction SilentlyContinue }")),
-        ("thumbs", "Clear Thumbnail Cache", "Caché de miniaturas thumbcache_*.db", [(os.path.join(la, "Microsoft", "Windows", "Explorer"), "thumbcache_*.db")],
-         "Remove-Item -Path \"$env:LOCALAPPDATA\\Microsoft\\Windows\\Explorer\\thumbcache_*.db\" -Force -ErrorAction SilentlyContinue"),
-        ("wer", "Clear Error Reports", "Volcados CrashDumps y reportes WER", [
-            (os.path.join(la, "CrashDumps"), None),
-            (os.path.join(pd, "Microsoft", "Windows", "WER", "ReportQueue"), None),
-            (os.path.join(pd, "Microsoft", "Windows", "WER", "ReportArchive"), None),
-        ], "Remove-Item -Path \"$env:LOCALAPPDATA\\CrashDumps\\*\", \"$env:ProgramData\\Microsoft\\Windows\\WER\\ReportQueue\\*\", \"$env:ProgramData\\Microsoft\\Windows\\WER\\ReportArchive\\*\" -Recurse -Force -ErrorAction SilentlyContinue"),
-    ]
-
-    body = tk.Frame(q_tab, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=8)
-    body.pack(fill="both", expand=True, padx=12, pady=(0, 8))
-    vars_map, size_lbls = {}, {}
-
-    for idx, (cid, title, desc, _paths, cmd) in enumerate(cleaners):
-        var = tk.BooleanVar(value=True)
-        vars_map[cid] = (var, title, cmd)
-        rbg = BG if idx % 2 == 0 else ZEBRA_ALT
-        row = tk.Frame(body, bg=rbg, padx=8, pady=6)
-        row.pack(fill="x")
-        tk.Checkbutton(row, text=title, variable=var, bg=rbg, fg=TEXT, selectcolor=BG, activebackground=rbg, activeforeground=TEXT, font=("Segoe UI", 9, "bold"), width=28, anchor="w").pack(side="left")
-        lbl = tk.Label(row, text="...", bg=rbg, fg=OK, font=("Consolas", 9), width=12, anchor="e")
-        lbl.pack(side="left", padx=(4, 14))
-        size_lbls[cid] = lbl
-        tk.Label(row, text=desc, bg=rbg, fg=MUTED, font=("Segoe UI", 9), anchor="w").pack(side="left", fill="x", expand=True)
-
-    def calc_sizes():
-        status_bar.start("Calculando espacio recuperable")
-
-        def worker():
-            grand, per = 0, {}
-            for cid, _, _, paths, _ in cleaners:
-                if not paths:
-                    per[cid] = "Papelera"
-                    continue
-                sz = sum(folder_size_bytes(p, pat) for p, pat in paths)
-                grand += sz
-                per[cid] = format_bytes(sz)
-
-            def _ui():
-                if win.winfo_exists():
-                    for k, v in per.items():
-                        size_lbls[k].config(text=v)
-                    lbl_total.config(text=f"Recuperable: {format_bytes(grand)}", fg=TEXT)
-                status_bar.finish(True, f"Limpieza · {format_bytes(grand)} recuperables")
-
-            root.after(0, _ui)
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def run_clean():
-        chosen = [(t, c) for v, t, c in vars_map.values() if v.get()]
-        if not chosen:
-            messagebox.showinfo("Sin selección", "Marca al menos una categoría.")
-            return
-        status_bar.start(f"Limpiando {len(chosen)} categorías")
-        cmds = [line for t, c in chosen for line in (f"Write-Output 'Limpiando: {t}'", c)]
-
-        def _done(ok, _log):
-            def _ui():
-                status_bar.finish(ok, "Limpieza completada" if ok else "Limpieza cancelada o con errores")
-                if win.winfo_exists():
-                    calc_sizes()
-            root.after(0, _ui)
-
-        run_ps_elevated("\n".join(cmds), visible=False, cwd=base_dir, on_done=_done, on_progress=lambda ln: root.after(0, lambda: status_bar.update_detail(ln)))
-
-    # Sección de limpieza automática programable cada N días
-    TASK_NAME = "NesasioAutoCleanup"
-    auto_script = os.path.join(base_dir, "auto_cleanup.ps1")
-
-    sched_box = tk.Frame(q_tab, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=10)
-    sched_box.pack(fill="x", padx=12, pady=(0, 8))
-
-    sched_head = tk.Frame(sched_box, bg=SURFACE)
-    sched_head.pack(fill="x", pady=(0, 6))
-    tk.Label(sched_head, text="Limpieza automática programada", bg=SURFACE, fg=TEXT, font=("Segoe UI", 9, "bold")).pack(side="left")
-    lbl_sched = tk.Label(sched_head, text="Consultando...", bg=ELEVATED, fg=MUTED, font=("Consolas", 8), padx=8, pady=2)
-    lbl_sched.pack(side="right")
-
-    sched_row = tk.Frame(sched_box, bg=SURFACE)
-    sched_row.pack(fill="x")
-    tk.Label(sched_row, text="Limpiar todo automáticamente cada", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(0, 6))
-    days_var = tk.StringVar(value="7")
-    tk.Spinbox(
-        sched_row, from_=1, to=365, textvariable=days_var, width=4, justify="center",
-        bg=BG, fg=TEXT, insertbackground=TEXT, buttonbackground=ELEVATED,
-        relief="flat", font=("Consolas", 9), highlightbackground=BORDER, highlightthickness=1,
-    ).pack(side="left", ipady=2)
-    tk.Label(sched_row, text="días (en segundo plano)", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(6, 0))
-
-    def query_auto_schedule():
-        def worker():
-            active, days = False, None
-            try:
-                cp = subprocess.run(
-                    ["schtasks.exe", "/Query", "/TN", TASK_NAME, "/XML"],
-                    check=False, capture_output=True, text=True, timeout=6,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
-                if cp.returncode == 0 and cp.stdout:
-                    active = True
-                    m = re.search(r"<DaysInterval>(\d+)</DaysInterval>", cp.stdout)
-                    if m:
-                        days = int(m.group(1))
-            except (OSError, subprocess.SubprocessError):
-                active = False
-
-            def _ui():
-                if not win.winfo_exists():
-                    return
-                if active:
-                    d_txt = f"{days} día" if days == 1 else f"{days or '?'} días"
-                    lbl_sched.config(text=f"Activa · cada {d_txt}", bg="#132620", fg=OK)
-                    if days:
-                        days_var.set(str(days))
-                    btn_disable_sched.config(state="normal")
-                else:
-                    lbl_sched.config(text="Desactivada", bg=ELEVATED, fg=DIM)
-                    btn_disable_sched.config(state="disabled")
-
-            root.after(0, _ui)
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def save_auto_schedule():
-        try:
-            days = int(days_var.get().strip())
-            if not 1 <= days <= 365:
-                raise ValueError
-        except ValueError:
-            messagebox.showwarning("Valor no válido", "Introduce un número de días entre 1 y 365.")
-            return
-
-        script_lines = [
-            f"# Auditor Deter - Limpieza automatica cada {days} dia(s)",
-            "$ErrorActionPreference = 'SilentlyContinue'",
-        ]
-        for _cid, title, _desc, _paths, cmd in cleaners:
-            script_lines.append(f"# {title}")
-            script_lines.append(cmd)
-        try:
-            with open(auto_script, "w", encoding="utf-8") as fh:
-                fh.write("\n".join(script_lines) + "\n")
-        except OSError as exc:
-            messagebox.showerror("Error", f"No se pudo escribir {auto_script}:\n{exc}")
-            return
-
-        sp_esc = auto_script.replace("'", "''")
-        ps = (
-            f"$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{sp_esc}\"'\n"
-            f"$trigger = New-ScheduledTaskTrigger -Daily -DaysInterval {days} -At 03:00\n"
-            "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 15)\n"
-            "$principal = New-ScheduledTaskPrincipal -UserId \"$env:USERDOMAIN\\$env:USERNAME\" -LogonType Interactive -RunLevel Highest\n"
-            f"Register-ScheduledTask -TaskName '{TASK_NAME}' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null\n"
-            f"Write-Output '[OK] Limpieza automatica programada cada {days} dia(s)'"
-        )
-        status_bar.start(f"Programando limpieza automática cada {days} día(s)")
-
-        def _done(ok, _log):
-            def _ui():
-                status_bar.finish(ok, f"Limpieza automática activa cada {days} día(s)" if ok else "No se pudo programar la limpieza automática")
-                if win.winfo_exists():
-                    query_auto_schedule()
-            root.after(0, _ui)
-
-        run_ps_elevated(ps, visible=False, cwd=base_dir, on_done=_done, on_progress=lambda ln: root.after(0, lambda: status_bar.update_detail(ln)))
-
-    def disable_auto_schedule():
-        ps = (
-            f"Unregister-ScheduledTask -TaskName '{TASK_NAME}' -Confirm:$false -ErrorAction SilentlyContinue\n"
-            "Write-Output '[OK] Limpieza automatica desactivada'"
-        )
-        status_bar.start("Desactivando limpieza automática")
-
-        def _done(ok, _log):
-            def _ui():
-                status_bar.finish(ok, "Limpieza automática desactivada" if ok else "No se pudo desactivar la tarea")
-                if win.winfo_exists():
-                    query_auto_schedule()
-            root.after(0, _ui)
-
-        run_ps_elevated(ps, visible=False, cwd=base_dir, on_done=_done)
-
-    btn_disable_sched = make_btn(sched_row, "Desactivar", disable_auto_schedule, "danger", 10, 4, 9, state="disabled")
-    btn_disable_sched.pack(side="right", padx=(6, 0))
-    make_btn(sched_row, "Guardar programación", save_auto_schedule, "neutral", 10, 4, 9).pack(side="right")
-
-    bottom = tk.Frame(q_tab, bg=BG)
-    bottom.pack(fill="x", padx=12, pady=(0, 12))
-    make_btn(bottom, "Recalcular", calc_sizes, "neutral", 10, 5, 9).pack(side="left")
-    make_btn(bottom, "Limpiar seleccionados ahora", run_clean, "primary", 14, 5, 9).pack(side="right")
-
-    build_deep_cleaner_views(c_frames["large"], c_frames["dups"], c_frames["winsxs"], root, base_dir, status_bar)
-    switch_c("quick")
-    calc_sizes()
-    query_auto_schedule()
+    from cleaner_panel import open_cleaner_panel as _open
+    return _open(root, base_dir, status_bar)
 
 
 def build_tweaks_tab(parent, root, base_dir, status_bar, append_log):
-    """Pestaña de Tweaks con columnas grid alineadas, badges SAFE/CAUTION y Guardián Tweaks."""
-    inner = _make_scrollable(parent)
-    inner.columnconfigure(0, minsize=78)
-    inner.columnconfigure(1, minsize=310)
-    inner.columnconfigure(2, minsize=95)
-    inner.columnconfigure(3, weight=1)
-
-    status_lbls, check_vars = {}, {}
-    tweak_map = {tid: (name, cmd_apply) for tid, name, _, _, cmd_apply, _ in TWEAKS_CATALOG}
-    guardian = {"on": False, "watched": set(), "reapplied": 0, "cooldown": {}}
-
-    def refresh_all():
-        for tid, lbl in status_lbls.items():
-            ok = check_tweak_applied(tid)
-            lbl.config(text="Aplicado" if ok else "No aplicado", fg=OK if ok else DIM)
-
-    def run_cmd(title, body, visible=False, on_after=None, needs_reboot=False):
-        status_bar.start(title)
-
-        def _done(ok, _log):
-            def _ui():
-                if parent.winfo_exists():
-                    refresh_all()
-                    if on_after:
-                        on_after()
-                note = " · Reinicia Windows para aplicar" if (ok and needs_reboot) else ""
-                status_bar.finish(ok, f"{title} completado{note}" if ok else f"{title} cancelado o con errores")
-            root.after(0, _ui)
-
-        run_ps_elevated(
-            body, visible=visible, cwd=base_dir,
-            on_done=_done, on_progress=lambda ln: root.after(0, lambda: status_bar.update_detail(ln)),
-        )
-
-    for idx, (tid, name, level, impact, cmd_apply, cmd_revert) in enumerate(TWEAKS_CATALOG):
-        var = tk.BooleanVar(value=False)
-        check_vars[tid] = (var, name, cmd_apply, cmd_revert)
-        rbg = BG if idx % 2 == 0 else ZEBRA_ALT
-
-        is_caution = level == "Caution"
-        badge_bg = "#292111" if is_caution else "#132620"
-        badge_fg = WARN if is_caution else OK
-
-        b_wrap = tk.Frame(inner, bg=rbg, pady=5, padx=8)
-        b_wrap.grid(row=idx, column=0, sticky="nsew")
-        tk.Label(b_wrap, text="CAUTION" if is_caution else "SAFE", bg=badge_bg, fg=badge_fg, font=("Consolas", 8, "bold"), width=8, pady=2).pack(anchor="w")
-
-        cb_wrap = tk.Frame(inner, bg=rbg, pady=4, padx=4)
-        cb_wrap.grid(row=idx, column=1, sticky="nsew")
-        tk.Checkbutton(
-            cb_wrap, text=name, variable=var, bg=rbg, fg=TEXT, selectcolor=BG,
-            activebackground=rbg, activeforeground=TEXT, font=("Segoe UI", 9), anchor="w",
-        ).pack(fill="x", anchor="w")
-
-        st_wrap = tk.Frame(inner, bg=rbg, pady=5, padx=6)
-        st_wrap.grid(row=idx, column=2, sticky="nsew")
-        lbl = tk.Label(st_wrap, text="...", bg=rbg, fg=DIM, font=("Consolas", 8), anchor="w")
-        lbl.pack(anchor="w")
-        status_lbls[tid] = lbl
-
-        imp_wrap = tk.Frame(inner, bg=rbg, pady=5, padx=6)
-        imp_wrap.grid(row=idx, column=3, sticky="nsew")
-        tk.Label(imp_wrap, text=impact, bg=rbg, fg=MUTED, font=("Segoe UI", 9), anchor="w").pack(fill="x", anchor="w")
-
-        act_wrap = tk.Frame(inner, bg=rbg, pady=4, padx=8)
-        act_wrap.grid(row=idx, column=4, sticky="nsew")
-
-        def _apply(t_id=tid, t_name=name, c=cmd_apply):
-            if t_id in ("remove_edge", "core_isolation", "remove_onedrive", "block_searchhost") and not messagebox.askyesno("Confirmar", f"¿Aplicar '{t_name}'?"):
-                return
-            def _track():
-                if guardian["on"]:
-                    guardian["watched"].add(t_id)
-            run_cmd(t_name, c, visible=(t_id in ("remove_edge", "remove_onedrive", "ps7_default")), on_after=_track, needs_reboot=(t_id in REBOOT_TWEAKS))
-
-        def _revert(t_id=tid, t_name=name, c=cmd_revert):
-            guardian["watched"].discard(t_id)
-            run_cmd(f"Revertir {t_name}", c, needs_reboot=(t_id in REBOOT_TWEAKS))
-
-        make_btn(act_wrap, "Revertir", _revert, "neutral", 8, 2, 8).pack(side="right", padx=(4, 0))
-        make_btn(act_wrap, "Aplicar", _apply, "neutral", 8, 2, 8).pack(side="right")
-
-    def toggle_tweak_guardian():
-        guardian["on"] = not guardian["on"]
-        if guardian["on"]:
-            guardian["watched"] = {
-                tid for tid, _, _, _, _, _ in TWEAKS_CATALOG
-                if tid not in ("remove_edge", "remove_onedrive", "ps7_default") and check_tweak_applied(tid)
-            }
-            btn_guard.config(text=f"Guardián Tweaks: ON ({len(guardian['watched'])})", bg="#132620", fg=OK)
-            append_log("Guardián Tweaks", f"Activado vigilando {len(guardian['watched'])} tweaks aplicados.")
-            hint = "" if is_admin() else " (aviso: pedirá UAC si no eres Admin)"
-            status_bar.finish(True, f"Guardián Tweaks activo · Vigilando {len(guardian['watched'])} tweaks{hint}")
-        else:
-            btn_guard.config(text="Guardián Tweaks: OFF", bg=ELEVATED, fg=TEXT)
-            append_log("Guardián Tweaks", "Desactivado.")
-            status_bar.set_idle("Guardián Tweaks desactivado")
-
-    def guardian_tick():
-        if not parent.winfo_exists():
-            return
-        if guardian["on"] and guardian["watched"]:
-            now = time.monotonic()
-            reverted = [
-                tid for tid in list(guardian["watched"])
-                if not check_tweak_applied(tid) and now - guardian["cooldown"].get(tid, 0.0) >= 30.0
-            ]
-            if reverted:
-                cmds, names = [], []
-                for tid in reverted:
-                    guardian["cooldown"][tid] = now
-                    t_name, c_apply = tweak_map[tid]
-                    names.append(t_name)
-                    cmds.append(f"Write-Output '[GUARDIAN TWEAK] Reaplicando: {t_name}'; {c_apply}")
-                guardian["reapplied"] += len(reverted)
-                append_log("Guardián Tweaks (auto-reaplicado)", "Detectados revertidos: " + ", ".join(names))
-                run_cmd(f"Guardián reaplicando {len(reverted)} tweak(s)", "\n".join(cmds))
-        parent.after(5000, guardian_tick)
-
-    def run_selected(revert=False):
-        chosen = [(tid, n, cr if revert else ca) for tid, (v, n, ca, cr) in check_vars.items() if v.get()]
-        if not chosen:
-            messagebox.showinfo("Sin selección", "Marca al menos un tweak.")
-            return
-        if (
-            not revert
-            and any(tid in ("remove_edge", "core_isolation", "remove_onedrive", "block_searchhost") for tid, _, _ in chosen)
-            and not messagebox.askyesno("Confirmar", f"¿Aplicar {len(chosen)} tweaks seleccionados (incluye opciones Caution)?")
-        ):
-            return
-        for tid, _, _ in chosen:
-            if revert:
-                guardian["watched"].discard(tid)
-            elif guardian["on"] and tid not in ("remove_edge", "remove_onedrive", "ps7_default"):
-                guardian["watched"].add(tid)
-        verb = "Revirtiendo" if revert else "Aplicando"
-        cmds = [line for _, n, c in chosen for line in (f"Write-Output '{verb}: {n}'", c)]
-        run_cmd(f"{verb} {len(chosen)} tweak(s)", "\n".join(cmds), needs_reboot=any(tid in REBOOT_TWEAKS for tid, _, _ in chosen))
-
-    # Post-Windows Update Auto-Reapply (Tarea al arrancar como SYSTEM)
-    REAPPLY_TASK = "NesasioPostUpdateReapply"
-    reapply_script = os.path.join(base_dir, "reapply_telemetry.ps1")
-    reapply_on = [False]
-
-    def query_post_update():
-        def worker():
-            active = False
-            try:
-                cp = subprocess.run(
-                    ["schtasks.exe", "/Query", "/TN", REAPPLY_TASK],
-                    check=False, capture_output=True, text=True, timeout=5,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
-                active = cp.returncode == 0
-            except (OSError, subprocess.SubprocessError):
-                active = False
-
-            def _ui():
-                if not parent.winfo_exists():
-                    return
-                reapply_on[0] = active
-                btn_reapply.config(
-                    text="Post-Update: ON" if active else "Post-Update: OFF",
-                    bg="#132620" if active else ELEVATED,
-                    fg=OK if active else TEXT,
-                )
-
-            root.after(0, _ui)
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def toggle_post_update():
-        if reapply_on[0]:
-            ps = f"Unregister-ScheduledTask -TaskName '{REAPPLY_TASK}' -Confirm:$false -ErrorAction SilentlyContinue; Write-Output '[OK] Auto-Reapply post-Update desactivado'"
-            run_cmd("Desactivando Post-Update Auto-Reapply", ps, on_after=query_post_update)
-            return
-        applied_cmds = [
-            f"# {name}\n{ca}"
-            for tid, name, _, _, ca, _ in TWEAKS_CATALOG
-            if tid not in ("remove_edge", "remove_onedrive", "ps7_default") and check_tweak_applied(tid)
-        ]
-        script_body = [
-            "# Auditor Deter - Auto-Reapply de telemetria y tweaks al iniciar tras Windows Update",
-            "$ErrorActionPreference = 'SilentlyContinue'",
-            "reg.exe add 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection' /v AllowTelemetry /t REG_DWORD /d 0 /f | Out-Null",
-            "reg.exe add 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\AdvertisingInfo' /v DisabledByGroupPolicy /t REG_DWORD /d 1 /f | Out-Null",
-            "reg.exe add 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent' /v DisableWindowsConsumerFeatures /t REG_DWORD /d 1 /f | Out-Null",
-            *applied_cmds,
-        ]
-        try:
-            with open(reapply_script, "w", encoding="utf-8") as fh:
-                fh.write("\n".join(script_body) + "\n")
-        except OSError as exc:
-            messagebox.showerror("Error", f"No se pudo escribir {reapply_script}:\n{exc}")
-            return
-        sp_esc = reapply_script.replace("'", "''")
-        ps = (
-            f"$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{sp_esc}\"'\n"
-            "$trigger = New-ScheduledTaskTrigger -AtStartup\n"
-            "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable\n"
-            "$principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\\SYSTEM' -LogonType ServiceAccount -RunLevel Highest\n"
-            f"Register-ScheduledTask -TaskName '{REAPPLY_TASK}' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null\n"
-            f"Write-Output '[OK] Auto-Reapply post-Windows Update activado ({len(applied_cmds)} tweaks protegidos)'"
-        )
-        run_cmd("Activando Post-Update Auto-Reapply", ps, on_after=query_post_update)
-
-    # Footer interno limpio (sin texto redundante arriba)
-    bottom = tk.Frame(parent, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=8)
-    bottom.pack(fill="x", padx=12, pady=(0, 8))
-    btn_guard = make_btn(bottom, "Guardián Tweaks: OFF", toggle_tweak_guardian, "neutral", 10, 5, 9)
-    btn_guard.pack(side="left", padx=(0, 6))
-    btn_reapply = make_btn(bottom, "Post-Update: OFF", toggle_post_update, "neutral", 10, 5, 9)
-    btn_reapply.pack(side="left", padx=(0, 6))
-    make_btn(bottom, "Actualizar", refresh_all, "neutral", 10, 5, 9).pack(side="left", padx=(0, 6))
-    make_btn(bottom, "Marcar seguros", lambda: [v.set(tid not in ("remove_edge", "core_isolation", "remove_onedrive", "ps7_default", "block_searchhost")) for tid, (v, _, _, _) in check_vars.items()], "neutral", 10, 5, 9).pack(side="left", padx=(0, 6))
-    make_btn(bottom, "Limpiar", lambda: [v.set(False) for v, _, _, _ in check_vars.values()], "neutral", 10, 5, 9).pack(side="left")
-    make_btn(bottom, "Aplicar seleccionados", lambda: run_selected(False), "primary", 12, 5, 9).pack(side="right", padx=(6, 0))
-    make_btn(bottom, "Revertir seleccionados", lambda: run_selected(True), "neutral", 12, 5, 9).pack(side="right")
-
-    refresh_all()
-    query_post_update()
-    parent.after(5000, guardian_tick)
+    from tweaks_apps_panel import build_tweaks_tab as _build
+    return _build(parent, root, base_dir, status_bar, append_log)
 
 
 def build_apps_tab(parent, root, base_dir, status_bar):
-    """Pestaña Apps: Bloatware (Appx/OneDrive), Programas Win32 + Restos y Actualizador Winget."""
-    from software_cleaner_panel import (
-        build_win32_uninstaller_view,
-        build_winget_updater_view,
-    )
-
-    sub_nav = tk.Frame(parent, bg=SURFACE, padx=12)
-    sub_nav.pack(fill="x")
-    a_btns, a_lines, a_frames = {}, {}, {}
-    a_loaded = {"appx": False, "win32": False, "winget": False}
-
-    def switch_a(tid):
-        for k, fr in a_frames.items():
-            if k == tid:
-                fr.pack(fill="both", expand=True)
-                a_btns[k].config(fg=TEXT)
-                a_lines[k].config(bg=ACCENT)
-            else:
-                fr.pack_forget()
-                a_btns[k].config(fg=MUTED)
-                a_lines[k].config(bg=SURFACE)
-        if not a_loaded[tid]:
-            a_loaded[tid] = True
-            if tid == "appx":
-                scan_installed()
-            elif tid == "win32":
-                scan_win32()
-            elif tid == "winget":
-                scan_winget()
-
-    for tid, lbl in [("appx", "Bloatware (Appx / OneDrive)"), ("win32", "Programas Win32 + Restos"), ("winget", "Actualizador (Winget)")]:
-        box = tk.Frame(sub_nav, bg=SURFACE)
-        box.pack(side="left", padx=(0, 4))
-        b = tk.Button(box, text=lbl, command=lambda t=tid: switch_a(t), bg=SURFACE, fg=MUTED, activebackground=SURFACE, activeforeground=TEXT, relief="flat", bd=0, highlightthickness=0, padx=12, pady=7, font=("Segoe UI", 9, "bold"), cursor="hand2")
-        b.pack()
-        ln = tk.Frame(box, bg=SURFACE, height=2)
-        ln.pack(fill="x")
-        a_btns[tid], a_lines[tid] = b, ln
-    tk.Frame(parent, bg=BORDER, height=1).pack(fill="x")
-
-    a_body = tk.Frame(parent, bg=BG)
-    a_body.pack(fill="both", expand=True)
-    for tid in ("appx", "win32", "winget"):
-        a_frames[tid] = tk.Frame(a_body, bg=BG)
-    appx_tab = a_frames["appx"]
-
-    top = tk.Frame(appx_tab, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=8)
-    top.pack(fill="x", padx=12, pady=(10, 8))
-    tk.Label(top, text="Buscar", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(0, 6))
-    search_var = tk.StringVar()
-    tk.Entry(top, textvariable=search_var, bg=BG, fg=TEXT, insertbackground=TEXT, relief="flat", width=26, font=("Segoe UI", 9), highlightbackground=BORDER, highlightthickness=1).pack(side="left", ipady=4, padx=(0, 10))
-    only_inst_var = tk.BooleanVar(value=False)
-    tk.Checkbutton(top, text="Solo instaladas", variable=only_inst_var, bg=SURFACE, fg=TEXT, selectcolor=BG, activebackground=SURFACE, activeforeground=TEXT, font=("Segoe UI", 9)).pack(side="left")
-    lbl_info = tk.Label(top, text="Sin escanear", bg=ELEVATED, fg=MUTED, font=("Consolas", 9), padx=10, pady=3)
-    lbl_info.pack(side="right")
-
-    inner = _make_scrollable(appx_tab)
-    state_map, rows = {}, []
-
-    for idx, entry in enumerate(APPX_CATALOG):
-        name, patterns, _safe, impact, _od = entry
-        var = tk.BooleanVar(value=False)
-        state_map[name] = {"var": var, "entry": entry, "installed": False}
-        rbg = BG if idx % 2 == 0 else ZEBRA_ALT
-        row = tk.Frame(inner, bg=rbg, padx=8, pady=4)
-        tk.Checkbutton(row, text=name, variable=var, bg=rbg, fg=TEXT, selectcolor=BG, activebackground=rbg, activeforeground=TEXT, font=("Segoe UI", 9), width=26, anchor="w").pack(side="left")
-        lbl_st = tk.Label(row, text="...", bg=rbg, fg=DIM, font=("Consolas", 8), width=13, anchor="w")
-        lbl_st.pack(side="left", padx=(4, 8))
-        tk.Label(row, text=", ".join(patterns), bg=rbg, fg=DIM, font=("Consolas", 8), width=32, anchor="w").pack(side="left", padx=(0, 8))
-        tk.Label(row, text=impact, bg=rbg, fg=MUTED, font=("Segoe UI", 9), anchor="w").pack(side="left", fill="x", expand=True)
-        rows.append((row, name, patterns, impact, lbl_st))
-
-    def apply_filter(*_):
-        q, only = search_var.get().strip().lower(), only_inst_var.get()
-        for row, name, pats, imp, _ in rows:
-            show = (not only or state_map[name]["installed"]) and (not q or q in (name + " " + " ".join(pats) + " " + imp).lower())
-            (row.pack(fill="x") if show else row.pack_forget())
-
-    search_var.trace_add("write", apply_filter)
-    only_inst_var.trace_add("write", apply_filter)
-    apply_filter()
-
-    def scan_installed():
-        lbl_info.config(text="Escaneando...", fg=WARN)
-        status_bar.start("Escaneando paquetes Appx instalados")
-
-        def worker():
-            installed = query_installed_appx()
-            cnt = 0
-            for meta in state_map.values():
-                _, pats, _, _, is_od = meta["entry"]
-                meta["installed"] = is_appx_installed(pats, is_od, installed)
-                cnt += int(meta["installed"])
-
-            def render():
-                if parent.winfo_exists():
-                    for _, name, _, _, lbl_st in rows:
-                        inst = state_map[name]["installed"]
-                        lbl_st.config(text="Instalada" if inst else "No instalada", fg=WARN if inst else DIM)
-                    lbl_info.config(text=f"{cnt} / {len(APPX_CATALOG)} instaladas", fg=OK)
-                    apply_filter()
-                status_bar.finish(True, f"Apps · {cnt} de {len(APPX_CATALOG)} instaladas")
-
-            root.after(0, render)
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def uninstall_selected():
-        chosen = [m["entry"] for m in state_map.values() if m["var"].get()]
-        if not chosen:
-            messagebox.showinfo("Sin selección", "Marca al menos una aplicación.")
-            return
-        preview = ", ".join(e[0] for e in chosen[:10]) + ("..." if len(chosen) > 10 else "")
-        if not messagebox.askyesno("Confirmar", f"¿Desinstalar {len(chosen)} apps seleccionadas?\n{preview}"):
-            return
-        cmds = []
-        for name, pats, _, _, is_od in chosen:
-            cmds.append(f"Write-Output 'Desinstalando: {name.replace(chr(39), chr(39)*2)}'")
-            if is_od:
-                cmds.append(
-                    "taskkill.exe /F /IM OneDrive.exe 2>$null | Out-Null; "
-                    "$od64 = \"$env:SystemRoot\\SysWOW64\\OneDriveSetup.exe\"; $od32 = \"$env:SystemRoot\\System32\\OneDriveSetup.exe\"; "
-                    "if (Test-Path $od64) { Start-Process $od64 '/uninstall' -Wait } elseif (Test-Path $od32) { Start-Process $od32 '/uninstall' -Wait }; "
-                    "Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'OneDrive' -Force -ErrorAction SilentlyContinue; "
-                    "reg.exe add 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive' /v DisableFileSyncNGSC /t REG_DWORD /d 1 /f | Out-Null"
-                )
-            for p in pats:
-                pe = p.replace("'", "''")
-                cmds.append(
-                    f"Get-AppxPackage -AllUsers '{pe}' | Remove-AppxPackage -AllUsers -ErrorAction Continue; "
-                    f"Get-AppxProvisionedPackage -Online | Where-Object {{ $_.PackageName -like '{pe}' }} | Remove-AppxProvisionedPackage -Online -ErrorAction Continue | Out-Null"
-                )
-        status_bar.start(f"Desinstalando {len(chosen)} app(s)")
-
-        def _done(ok, _log):
-            def _ui():
-                status_bar.finish(ok, "Desinstalación completada" if ok else "Cancelado o con errores")
-                if parent.winfo_exists():
-                    scan_installed()
-            root.after(0, _ui)
-
-        run_ps_elevated("\n".join(cmds), visible=False, cwd=base_dir, on_done=_done, on_progress=lambda ln: root.after(0, lambda: status_bar.update_detail(ln)))
-
-    bottom = tk.Frame(appx_tab, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=8)
-    bottom.pack(fill="x", padx=12, pady=(0, 8))
-    make_btn(bottom, "Seleccionar bloatware instalado", lambda: [m["var"].set(bool(m["installed"] and m["entry"][2])) for m in state_map.values()], "neutral", 10, 5, 9).pack(side="left", padx=(0, 6))
-    make_btn(bottom, "Limpiar selección", lambda: [m["var"].set(False) for m in state_map.values()], "neutral", 10, 5, 9).pack(side="left", padx=(0, 6))
-    make_btn(bottom, "Actualizar", scan_installed, "neutral", 10, 5, 9).pack(side="left")
-    make_btn(bottom, "Desinstalar seleccionadas", uninstall_selected, "danger", 14, 5, 9).pack(side="right")
-
-    scan_win32 = build_win32_uninstaller_view(a_frames["win32"], root, base_dir, status_bar)
-    scan_winget = build_winget_updater_view(a_frames["winget"], root, base_dir, status_bar)
-
-    def on_tab_open():
-        switch_a("appx")
-
-    return on_tab_open
+    from tweaks_apps_panel import build_apps_tab as _build
+    return _build(parent, root, base_dir, status_bar)
 
 
 def open_share_catalog_panel(root, base_dir, build_payload_fn, cfg=None, save_cfg_fn=None):
-    """Modal voluntario para revisar y subir a GitHub servicios y tareas sanitizados (sin datos privados)."""
-    import json
-    import webbrowser
-    from tkinter import filedialog
-
-    from discovery_store import (
-        GITHUB_REPO,
-        build_github_issue_url,
-        submit_github_issue_api,
-    )
-
-    win = tk.Toplevel(root)
-    win.title("Compartir catálogo con Nesasio (GitHub)")
-    win.configure(bg=BG)
-    apply_window_icon(win, base_dir)
-    win.update_idletasks()
-    w = min(820, max(680, win.winfo_screenwidth() - 80))
-    h = min(640, max(520, win.winfo_screenheight() - 100))
-    sx = max(0, (win.winfo_screenwidth() - w) // 2)
-    sy = max(0, (win.winfo_screenheight() - h) // 2)
-    win.geometry(f"{w}x{h}+{sx}+{sy}")
-    win.minsize(680, 500)
-
-    hdr = tk.Frame(win, bg=SURFACE, padx=16, pady=12)
-    hdr.pack(fill="x")
-    tk.Label(hdr, text="Compartir servicios y tareas en GitHub (Voluntario)", bg=SURFACE, fg=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")
-    tk.Label(
-        hdr,
-        text=f"Repositorio destino: {GITHUB_REPO}  ·  Privacidad: sin usuario, sin nombre de PC, sin IP, sin rutas ni SIDs.",
-        bg=SURFACE, fg=OK, font=("Segoe UI", 9),
-    ).pack(anchor="w", pady=(2, 0))
-    tk.Frame(win, bg=BORDER, height=1).pack(fill="x")
-
-    opts = tk.Frame(win, bg=BG, padx=16, pady=10)
-    opts.pack(fill="x")
-
-    only_new_var = tk.BooleanVar(value=True)
-    tag_var = tk.StringVar(value="")
-    saved_token = (cfg or {}).get("github_token", "") if isinstance(cfg, dict) else ""
-    token_var = tk.StringVar(value=saved_token)
-    remember_tok_var = tk.BooleanVar(value=bool(saved_token))
-
-    row1 = tk.Frame(opts, bg=BG)
-    row1.pack(fill="x")
-    tk.Checkbutton(
-        row1,
-        text="Solo nuevos (no presentes aún en el catálogo de Nesasio)",
-        variable=only_new_var,
-        bg=BG, fg=TEXT, selectcolor=SURFACE, activebackground=BG, activeforeground=TEXT,
-        font=("Segoe UI", 9), cursor="hand2",
-    ).pack(side="left")
-
-    lbl_counts = tk.Label(row1, text="", bg=BG, fg=MUTED, font=("Consolas", 9))
-    lbl_counts.pack(side="right")
-
-    row2 = tk.Frame(opts, bg=BG)
-    row2.pack(fill="x", pady=(8, 0))
-    tk.Label(row2, text="Etiqueta opcional (ej. Lenovo, MSI, Asus):", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(0, 8))
-    ent_tag = tk.Entry(
-        row2, textvariable=tag_var, bg=SURFACE, fg=TEXT, insertbackground=TEXT,
-        relief="flat", width=26, font=("Segoe UI", 9),
-        highlightbackground=BORDER, highlightcolor=ACCENT, highlightthickness=1,
-    )
-    ent_tag.pack(side="left", ipady=3)
-    tk.Label(row2, text="(se sanitiza automáticamente; puedes dejarlo vacío)", bg=BG, fg=DIM, font=("Segoe UI", 8)).pack(side="left", padx=(8, 0))
-
-    # Vista previa transparente del JSON sanitizado
-    tk.Label(win, text="Vista previa exacta de los datos que se compartirán (100 % auditable):", bg=BG, fg=MUTED, font=("Segoe UI", 9, "bold"), padx=16).pack(anchor="w")
-    txt_wrap = tk.Frame(win, bg=BG, highlightbackground=BORDER, highlightthickness=1)
-    txt_wrap.pack(fill="both", expand=True, padx=16, pady=(4, 8))
-    txt = tk.Text(txt_wrap, bg=SURFACE, fg=TEXT, font=("Consolas", 9), wrap="none", relief="flat", padx=10, pady=8, highlightthickness=0)
-    vsb = ttk.Scrollbar(txt_wrap, orient="vertical", command=txt.yview, style="Dark.Vertical.TScrollbar")
-    txt.configure(yscrollcommand=vsb.set)
-    txt.pack(side="left", fill="both", expand=True)
-    vsb.pack(side="right", fill="y")
-
-    # Sección opcional para envío directo por API con token personal
-    api_box = tk.Frame(win, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=8)
-    api_box.pack(fill="x", padx=16, pady=(0, 8))
-    tk.Label(api_box, text="Envío directo sin navegador (opcional · GitHub Personal Access Token):", bg=SURFACE, fg=MUTED, font=("Segoe UI", 8, "bold")).pack(anchor="w")
-    api_row = tk.Frame(api_box, bg=SURFACE)
-    api_row.pack(fill="x", pady=(4, 0))
-    ent_tok = tk.Entry(
-        api_row, textvariable=token_var, show="*", bg=BG, fg=TEXT, insertbackground=TEXT,
-        relief="flat", width=36, font=("Consolas", 9),
-        highlightbackground=BORDER, highlightcolor=ACCENT, highlightthickness=1,
-    )
-    ent_tok.pack(side="left", ipady=3, padx=(0, 8))
-    tk.Checkbutton(
-        api_row, text="Guardar en config local", variable=remember_tok_var,
-        bg=SURFACE, fg=MUTED, selectcolor=BG, activebackground=SURFACE, activeforeground=TEXT,
-        font=("Segoe UI", 8), cursor="hand2",
-    ).pack(side="left", padx=(0, 8))
-    lbl_api_status = tk.Label(api_box, text="", bg=SURFACE, fg=MUTED, font=("Segoe UI", 8))
-    lbl_api_status.pack(anchor="w", pady=(4, 0))
-
-    state = {"payload": None, "json_str": ""}
-
-    def _refresh_preview(*_args):
-        payload = build_payload_fn(device_tag=tag_var.get(), only_new=only_new_var.get())
-        state["payload"] = payload
-        js = json.dumps(payload, indent=2, ensure_ascii=False)
-        state["json_str"] = js
-        c = payload.get("counts", {})
-        n_s, n_t = c.get("services", 0), c.get("scheduled_tasks", 0)
-        lbl_counts.config(
-            text=f"Servicios: {n_s}  ·  Tareas: {n_t}",
-            fg=OK if (n_s + n_t) > 0 else WARN,
-        )
-        txt.config(state="normal")
-        txt.delete("1.0", "end")
-        txt.insert("1.0", js)
-        txt.config(state="disabled")
-
-    def _ensure_non_empty():
-        p = state["payload"]
-        if not p:
-            return False
-        c = p.get("counts", {})
-        if c.get("services", 0) + c.get("scheduled_tasks", 0) == 0:
-            messagebox.showinfo(
-                "Sin elementos nuevos",
-                "No hay servicios ni tareas nuevas para compartir con el filtro actual.\n"
-                "Puedes desmarcar 'Solo nuevos' o pulsar antes 'Detectar activos'.",
-                parent=win,
-            )
-            return False
-        return True
-
-    def _copy_json():
-        win.clipboard_clear()
-        win.clipboard_append(state["json_str"])
-        win.update()
-        lbl_api_status.config(text="JSON sanitizado copiado al portapapeles.", fg=OK)
-
-    def _save_json():
-        if not _ensure_non_empty():
-            return
-        fp = filedialog.asksaveasfilename(
-            parent=win,
-            title="Guardar catálogo sanitizado",
-            defaultextension=".json",
-            initialfile="nesasio_catalog_contribution.json",
-            filetypes=[("JSON", "*.json")],
-        )
-        if not fp:
-            return
-        try:
-            with open(fp, "w", encoding="utf-8") as fh:
-                fh.write(state["json_str"])
-            lbl_api_status.config(text=f"Guardado en: {fp}", fg=OK)
-        except OSError as exc:
-            messagebox.showerror("Error al guardar", str(exc), parent=win)
-
-    def _open_github_browser():
-        if not _ensure_non_empty():
-            return
-        url, truncated, _full_md = build_github_issue_url(state["payload"])
-        win.clipboard_clear()
-        win.clipboard_append(state["json_str"])
-        win.update()
-        webbrowser.open(url)
-        if truncated:
-            lbl_api_status.config(
-                text="GitHub abierto en el navegador. El JSON completo está en el portapapeles: pégalo con Ctrl+V en el Issue.",
-                fg=WARN,
-            )
-        else:
-            lbl_api_status.config(
-                text="GitHub abierto en el navegador con los datos pre-rellenados. Revisa y pulsa 'Submit new issue'.",
-                fg=OK,
-            )
-
-    def _submit_api():
-        if not _ensure_non_empty():
-            return
-        tok = token_var.get().strip()
-        if not tok:
-            messagebox.showwarning("Token requerido", "Introduce un GitHub Personal Access Token (con permiso 'public_repo' o 'issues:write') o usa 'Abrir en GitHub (navegador)'.", parent=win)
-            return
-        if isinstance(cfg, dict) and save_cfg_fn:
-            cfg["github_token"] = tok if remember_tok_var.get() else ""
-            save_cfg_fn(cfg)
-        btn_api.config(state="disabled")
-        lbl_api_status.config(text="Subiendo catálogo sanitizado a GitHub...", fg=MUTED)
-        payload_copy = dict(state["payload"])
-
-        def _worker():
-            ok, msg = submit_github_issue_api(payload_copy, tok)
-
-            def _ui():
-                if not win.winfo_exists():
-                    return
-                btn_api.config(state="normal")
-                if ok:
-                    lbl_api_status.config(text=f"Publicado en GitHub: {msg}", fg=OK)
-                    if msg.startswith("http") and messagebox.askyesno("Publicado en GitHub", f"Catálogo subido correctamente:\n{msg}\n\n¿Abrir el Issue en el navegador?", parent=win):
-                        webbrowser.open(msg)
-                else:
-                    lbl_api_status.config(text=msg, fg=DANGER)
-
-            win.after(0, _ui)
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    btn_api = make_btn(api_row, "Subir directo (API)", _submit_api, "neutral", 10, 3, 8)
-    btn_api.pack(side="right")
-
-    foot = tk.Frame(win, bg=SURFACE, padx=16, pady=10)
-    foot.pack(side="bottom", fill="x")
-    tk.Frame(win, bg=BORDER, height=1).pack(side="bottom", fill="x")
-    make_btn(foot, "Copiar JSON", _copy_json, "neutral", 10, 5, 9).pack(side="left", padx=(0, 6))
-    make_btn(foot, "Guardar JSON...", _save_json, "neutral", 10, 5, 9).pack(side="left")
-    make_btn(foot, "Subir a GitHub (navegador)", _open_github_browser, "primary", 14, 5, 9).pack(side="right")
-    make_btn(foot, "Cerrar", win.destroy, "neutral", 10, 5, 9).pack(side="right", padx=(0, 8))
-
-    only_new_var.trace_add("write", _refresh_preview)
-    tag_var.trace_add("write", _refresh_preview)
-    _refresh_preview()
+    from share_panel import open_share_catalog_panel as _open
+    return _open(root, base_dir, build_payload_fn, cfg, save_cfg_fn)

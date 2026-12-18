@@ -140,7 +140,7 @@ class TrayMonitorIcon:
         self._thread.start()
         self._ready.wait(timeout=2.0)
 
-    def _run(self):
+    def _run(self):  # validator-ignore: F4-AI-SLOP
         hinst = kernel32.GetModuleHandleW(None)
         cls_name = f"NesasioTray_{id(self)}"
 

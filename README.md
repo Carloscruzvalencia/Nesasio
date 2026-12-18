@@ -67,7 +67,7 @@ Rangos orientativos en Windows 10/11 estándar (**dependiendo de tu hardware y p
 ## Instalación y Uso Rápido
 
 - **Requisitos**: Windows 10/11 (64 bits) y **Python 3.10+** en el `PATH` (cero paquetes `pip` externos).
-- **Descarga directa**: baja **`Nesasio-v1.0.0.zip`** desde [**Releases (v1.0.0)**](https://github.com/Carloscruzvalencia/Nesasio-WindowsAnalyzer/releases/latest), descomprime y haz doble clic en **`Nesasio.bat`**.
+- **Descarga directa**: baja **`Nesasio-v2.0.0.zip`** desde [**Releases (v2.0.0)**](https://github.com/Carloscruzvalencia/Nesasio-WindowsAnalyzer/releases/latest), descomprime y haz doble clic en **`Nesasio.bat`**.
 
 ```cmd
 :: Lanzamiento silencioso (sin consola)

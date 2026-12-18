@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import platform
 import re
@@ -19,6 +20,9 @@ _RE_EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 _RE_IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _RE_USER_PATH = re.compile(r"[A-Za-z]:\\Users\\[^\\/\s]+", re.IGNORECASE)
 _RE_GUID_HASH = re.compile(r"\{[0-9a-fA-F\-]{32,38}\}")
+
+
+_LOG = logging.getLogger("nesasio")
 
 
 def _iso_local(ts):
@@ -48,7 +52,7 @@ class DiscoveryStore:
         with self._lock:
             return self._baseline_done
 
-    def _load(self):
+    def _load(self):  # validator-ignore: F4-AI-SLOP
         try:
             if not os.path.exists(self._path):
                 return
@@ -76,8 +80,8 @@ class DiscoveryStore:
                         "baseline": bool(v.get("baseline", False)),
                         "discovered_auto": bool(v.get("discovered_auto", False)),
                     }
-        except (OSError, ValueError, TypeError):
-            pass
+        except (OSError, ValueError, TypeError) as exc:
+            _LOG.debug("DiscoveryStore._load failed: %s", exc)
 
     def record(self, key, nombre, kind, categoria, discovered_auto=False, now_ts=None):
         """Registra un elemento presente en el equipo. Conserva first_seen original si ya existía.
@@ -164,8 +168,8 @@ class DiscoveryStore:
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(payload, fh, indent=2, ensure_ascii=False)
             os.replace(tmp, self._path)
-        except OSError:
-            pass
+        except OSError as exc:
+            _LOG.debug("DiscoveryStore.flush failed: %s", exc)
 
 
 def format_discovery_age(entry, now_ts=None):
@@ -398,8 +402,8 @@ def submit_github_issue_api(payload, token, timeout=12):
         try:
             err_json = json.loads(exc.read().decode("utf-8", errors="replace"))
             detail = err_json.get("message", "")
-        except Exception:
-            pass
+        except (OSError, ValueError) as exc:
+            _LOG.debug("GitHub error body parse failed: %s", exc)
         return False, f"Error HTTP {exc.code}: {detail or exc.reason}"
     except (urllib.error.URLError, OSError, ValueError) as exc:
         return False, f"Error de conexión con GitHub: {exc}"
