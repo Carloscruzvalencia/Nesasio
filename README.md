@@ -1,10 +1,16 @@
 <div align="center">
 
+**Español** · [English](README.en.md)
+
+<br/>
+
 <img src="assets/banner.png?v=2" alt="Nesasio Banner" width="480" />
 
 # Nesasio
-### Auditoría de Windows, Gobierno de Servicios, Rendimiento y Control de Privacidad
+### Auditoría de Servicios y Tareas de Windows
 
+[![Latest Release](https://img.shields.io/github/v/release/Carloscruzvalencia/Nesasio?style=flat-square&color=2563EB&label=Release)](https://github.com/Carloscruzvalencia/Nesasio/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/Carloscruzvalencia/Nesasio/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Carloscruzvalencia/Nesasio/actions/workflows/ci.yml)
 [![Python](assets/badges/python.svg)](https://www.python.org/)
 [![Windows](assets/badges/windows.svg)](https://microsoft.com)
 [![Deps](assets/badges/deps.svg)](#)
@@ -15,25 +21,19 @@
 
 <br/>
 
-> **Nesasio** es una suite nativa, ligera y 100 % local para auditar Windows 10/11 en tiempo real, controlar servicios, rendimiento, red, discos y software sin dependencias externas, sin binarios sin firma y sin telemetría.
+> **Nesasio** es una herramienta nativa, ligera y 100 % local especializada en revisar servicios y tareas en ejecución de Windows 10/11 en tiempo real y eliminar telemetría, procesos en segundo plano y bloatware sin dependencias externas ni binarios opacos.
 
 </div>
 
 ---
 
-## Comparativa de Características
+## Tabla de Contenidos
 
-| Funcionalidad / Aspecto Clave | Nesasio | Scripts / Suites genéricas |
-| :--- | :---: | :---: |
-| **Auditoría continua cada 1s vía Win32 nativa (`181` servicios, tareas y políticas)** | Sí | No |
-| **Doble Modo Guardián en vivo (Servicios/Procesos + Tweaks) y Post-Update (`SYSTEM`)** | Sí | No |
-| **Bloqueo per-user (`_xxxxx`), limpieza de `TriggerInfo` y detección de `NOT_STOPPABLE`** | Sí | No |
-| **ProBalance, afinidad/prioridad CPU, Game Booster (Steam) y App Sleep (`NtSuspendProcess`)** | Sí | De pago |
-| **Monitor de Identificadores (Handles/RAM) y rescate de `explorer.exe`** | Sí | No |
-| **Perfiles de red (`Máximo / Eco / Mínimo`) y bloqueo en Windows Firewall en 1 clic** | Sí | No |
-| **Salud SMART de discos + Driver Updater (Windows Update + Winget/Choco) + Backup** | Sí | De pago |
-| **Desinstalador Appx/Win32 con restos, Winget Updater y limpieza auto/SHA-256/WinSxS** | Sí | Parcial / De pago |
-| **Código abierto auditable, sin anuncios, sin telemetría y sin entrenamiento de IA** | Sí | No |
+- [Impacto Estimado en el Sistema](#impacto-estimado-en-el-sistema)
+- [Comparativa de Características](#comparativa-de-características)
+- [Instalación y Uso Rápido](#instalación-y-uso-rápido)
+- [Historial de Cambios (Changelog)](#historial-de-cambios-changelog)
+- [Privacidad, Responsabilidad y Licencia](#privacidad-responsabilidad-y-licencia)
 
 ---
 
@@ -43,31 +43,34 @@ Rangos orientativos en Windows 10/11 estándar (**dependiendo de tu hardware y p
 
 | Métrica | Qué puedes esperar habitualmente |
 | :--- | :--- |
-| **Servicios y procesos en segundo plano** | **45 a 75 menos** (catálogo de 119 servicios + *Detectar activos*, protegiendo 62 servicios críticos) |
+| **Servicios, tareas y telemetría** | **45 a 75 servicios/tareas menos** en segundo plano (con protección de **62 servicios críticos** y persistencia histórica de fechas de descubrimiento) |
 | **RAM libre / CPU en reposo** | **+0,8 GB a +2,5 GB** de RAM libre · CPU en reposo de 3–8 % con picos a **0–1 % estable** |
-| **Identificadores (Handles)** | **−25 % a −45 %** menos carga en el kernel |
-| **Juegos (FPS / estabilidad)** | **+2 % a +6 %** FPS medios · **+8 % a +20 %** más estabilidad en *1 % lows* y *frametimes* |
-| **Arranque y disco** | Arranque **15 % a 35 % más rápido** · **2 GB a 20+ GB** recuperables (temporales, WinSxS, duplicados) |
+| **Identificadores (Handles)** | **−25 % a −45 %** menos carga de identificadores en el kernel |
+| **Diagnóstico de cambios recientes** | Detección inmediata (**24 h / 7 días**) de cualquier servicio o tarea nueva registrada tras instalar un programa |
+| **Arranque y espacio en disco** | Arranque **15 % a 35 % más rápido** · **2 GB a 20+ GB** recuperables (temporales, WinSxS, archivos grandes y duplicados SHA-256) |
 
 ---
 
-## Capturas de la Interfaz
+## Comparativa de Características
 
-![Nesasio — Auditoría en tiempo real](assets/screenshots/audit.jpg?v=2)
-
-<table>
-  <tr>
-    <td><img src="assets/screenshots/handles.png?v=2" alt="Identificadores y RAM" /></td>
-    <td><img src="assets/screenshots/performance.png?v=2" alt="Rendimiento y ProBalance" /></td>
-  </tr>
-</table>
+| Funcionalidad / Aspecto Clave | Nesasio | Scripts / Herramientas genéricas |
+| :--- | :---: | :---: |
+| **Auditoría continua cada 1s vía Win32 nativa (servicios, procesos, tareas programadas y políticas)** | Sí | No |
+| **Persistencia de descubrimientos con fecha exacta de alta y filtros *Nuevos (24h / 7 días)*** | Sí | No |
+| **Eliminación de telemetría + Doble Modo Guardián en vivo (Servicios/Procesos + Tweaks) y Post-Update (`SYSTEM`)** | Sí | No |
+| **Bloqueo per-user (`_xxxxx`), limpieza de `TriggerInfo`, IFEO y *Siempre detener (Auto-Kill)*** | Sí | No |
+| **Monitor en vivo + Bandeja del sistema nativa (Red TCP/UDP vía ETW, velocidad física `GetIfTable2`, Disco E/S, Handles, CPU/GPU/RAM)** | Sí | De pago / Parcial |
+| **Bloqueo de envío/recepción en Windows Firewall en 1 clic, afinidad/prioridad CPU y rescate de `explorer.exe`** | Sí | Parcial |
+| **Desinstalador Appx/OneDrive/Win32 con limpieza de restos, Actualizador Winget y limpieza profunda (auto/SHA-256/WinSxS)** | Sí | Parcial / De pago |
+| **Aporte voluntario y sanitizado de servicios/tareas a GitHub (catálogo comunitario sin datos privados)** | Sí | No |
+| **Código abierto 100 % local, cero dependencias `pip`, sin telemetría y verificación `SHA256SUMS.txt`** | Sí | No |
 
 ---
 
 ## Instalación y Uso Rápido
 
 - **Requisitos**: Windows 10/11 (64 bits) y **Python 3.10+** en el `PATH` (cero paquetes `pip` externos).
-- **Descarga directa**: baja **`Nesasio-v2.0.0.zip`** desde [**Releases (v2.0.0)**](https://github.com/Carloscruzvalencia/Nesasio/releases/latest), descomprime y haz doble clic en **`Nesasio.bat`**.
+- **Descarga directa**: baja **`Nesasio-v2.0.0.zip`** desde [**Releases (v2.0.0)**](https://github.com/Carloscruzvalencia/Nesasio/releases/latest), verifica opcionalmente `SHA256SUMS.txt`, descomprime y haz doble clic en **`Nesasio.bat`**.
 
 ```cmd
 :: Lanzamiento silencioso (sin consola)
@@ -81,9 +84,15 @@ python -B app\auditor_gui.py
 
 ---
 
+## Historial de Cambios (Changelog)
+
+Consulta la lista completa de mejoras y versiones en **[CHANGELOG.md](CHANGELOG.md)** (`v1.0.0` → `v2.0.0`).
+
+---
+
 ## Privacidad, Responsabilidad y Licencia
 
 - **Privacidad y Honestidad ([PRIVACY.md](PRIVACY.md))**: ejecución 100 % local, cero telemetría, cero analítica y **cero extracción o uso de datos para entrenar modelos de IA**.
-- **Relevo de Responsabilidad ([LICENSE](LICENSE))**: esta herramienta modifica servicios, Registro, Firewall, drivers y procesos de Windows bajo tu exclusiva responsabilidad. Los autores quedan exentos de cualquier responsabilidad legal, económica o técnica. Crea siempre un punto de restauración antes de aplicar cambios.
-- **Contacto y Seguridad**: [a2carcruzinfo@gmail.com](mailto:a2carcruzinfo@gmail.com)
+- **Relevo de Responsabilidad ([DISCLAIMER.md](DISCLAIMER.md))**: esta herramienta modifica servicios, Registro, tareas programadas, Firewall y procesos de Windows bajo tu exclusiva responsabilidad. Crea siempre un punto de restauración antes de aplicar cambios.
+- **Seguridad ([SECURITY.md](SECURITY.md))**: reporte privado habilitado en GitHub y contacto directo en [a2carcruzinfo@gmail.com](mailto:a2carcruzinfo@gmail.com).
 - **Licencia**: software libre bajo **Licencia MIT** ([LICENSE](LICENSE)).
