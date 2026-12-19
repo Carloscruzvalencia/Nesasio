@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner.png" alt="Nesasio Banner" width="480" />
+<img src="assets/banner.png?v=2" alt="Nesasio Banner" width="480" />
 
 # Nesasio
 ### Auditoría de Windows, Gobierno de Servicios, Rendimiento y Control de Privacidad
@@ -53,12 +53,12 @@ Rangos orientativos en Windows 10/11 estándar (**dependiendo de tu hardware y p
 
 ## Capturas de la Interfaz
 
-![Nesasio — Auditoría en tiempo real](assets/screenshots/audit.jpg)
+![Nesasio — Auditoría en tiempo real](assets/screenshots/audit.jpg?v=2)
 
 <table>
   <tr>
-    <td><img src="assets/screenshots/handles.png" alt="Identificadores y RAM" /></td>
-    <td><img src="assets/screenshots/performance.png" alt="Rendimiento y ProBalance" /></td>
+    <td><img src="assets/screenshots/handles.png?v=2" alt="Identificadores y RAM" /></td>
+    <td><img src="assets/screenshots/performance.png?v=2" alt="Rendimiento y ProBalance" /></td>
   </tr>
 </table>
 
