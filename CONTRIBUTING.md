@@ -1,6 +1,6 @@
 # Cómo contribuir a Nesasio
 
-¡Gracias por tu interés en mejorar **Nesasio — Windows Analyzer**!
+¡Gracias por tu interés en mejorar **Nesasio**!
 
 ## Flujo de ramas
 - `develop`: rama principal de desarrollo donde se prueban todas las nuevas funcionalidades y correcciones. Abre siempre tus Pull Requests hacia `develop`.

@@ -9,7 +9,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-GITHUB_REPO = "Carloscruzvalencia/Nesasio-WindowsAnalyzer"
+GITHUB_REPO = "Carloscruzvalencia/Nesasio"
 GITHUB_ISSUE_URL = f"https://github.com/{GITHUB_REPO}/issues/new"
 GITHUB_API_ISSUES_URL = f"https://api.github.com/repos/{GITHUB_REPO}/issues"
 DISCOVERY_FILENAME = "nesasio_discovery_history.json"
@@ -388,7 +388,7 @@ def submit_github_issue_api(payload, token, timeout=12):
             "Authorization": f"Bearer {tok}",
             "Accept": "application/vnd.github+json",
             "Content-Type": "application/json",
-            "User-Agent": "Nesasio-WindowsAnalyzer",
+            "User-Agent": "Nesasio",
             "X-GitHub-Api-Version": "2022-11-28",
         },
     )

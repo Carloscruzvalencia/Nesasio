@@ -93,7 +93,7 @@ class TestDiscoveryAndShare(unittest.TestCase):
         self.assertEqual(payload["counts"], {"services": 1, "scheduled_tasks": 1})
 
         url, truncated, md = discovery_store.build_github_issue_url(payload)
-        self.assertIn("github.com/Carloscruzvalencia/Nesasio-WindowsAnalyzer/issues/new", url)
+        self.assertIn("github.com/Carloscruzvalencia/Nesasio/issues/new", url)
         self.assertFalse(truncated)
         self.assertIn("MSI_Central_Service", md)
 

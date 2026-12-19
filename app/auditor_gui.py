@@ -160,7 +160,7 @@ class AuditorApp:
         self._active_tab = "audit"
         self._search_placeholder = True
 
-        root.title("Nesasio v2.0.0 — Windows Analyzer")
+        root.title("Nesasio v2.0.0")
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         win_w = min(1240, max(980, sw - 48))
         win_h = min(740, max(580, sh - 80))
@@ -218,7 +218,7 @@ class AuditorApp:
         brand_txt = tk.Frame(left_h, bg=SURFACE)
         brand_txt.pack(side="left")
         tk.Label(brand_txt, text="Nesasio", bg=SURFACE, fg=TEXT, font=("Segoe UI", 14, "bold")).pack(anchor="w")
-        tk.Label(brand_txt, text="Windows Analyzer · Servicios, procesos, red y políticas", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w")
+        tk.Label(brand_txt, text="Servicios, procesos, red y políticas", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w")
 
         right_h = tk.Frame(header, bg=SURFACE)
         right_h.pack(side="right", anchor="center")
