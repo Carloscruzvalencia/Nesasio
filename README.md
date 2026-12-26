@@ -67,6 +67,12 @@ Rangos orientativos en Windows 10/11 estándar (**dependiendo de tu hardware y p
 
 ---
 
+> [!WARNING]
+> **Uso avanzado — Riesgo real de daños en Windows.** Nesasio modifica servicios, Registro, tareas programadas, Firewall y procesos del sistema. Deshabilitar elementos equivocados puede provocar **pantallazos azules o imposibilidad de arrancar** (`INACCESSIBLE_BOOT_DEVICE` `0x7B`), romper **Microsoft Store / Xbox / `wt.exe` / terminal integrada de VS Code o Antigravity** (`0xC0EA0001`), o causar pérdida de red, audio o periféricos.
+> **Antes de aplicar cualquier cambio, realiza una copia de seguridad de tus archivos importantes y crea un Punto de restauración de Windows.** El blindaje automático **`[SYSTEM]`** protege drivers de kernel, arranque y hardware crítico, pero **no sustituye una copia de seguridad**.
+
+---
+
 ## Instalación y Uso Rápido
 
 - **Requisitos**: Windows 10/11 (64 bits) y **Python 3.10+** en el `PATH` (cero paquetes `pip` externos).
@@ -80,7 +86,7 @@ Nesasio.bat
 python -B app\auditor_gui.py
 ```
 
-> En el primer arranque aparece un aviso legal y relevo de responsabilidad obligatorio (solo una vez). Si no se acepta, la aplicación se cierra automáticamente.
+> En el primer arranque aparece una advertencia de riesgo reforzada (con botón directo para crear un punto de restauración) y un relevo de responsabilidad obligatorio. Si no se acepta, la aplicación se cierra automáticamente.
 
 ---
 

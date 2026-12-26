@@ -67,6 +67,12 @@ Typical ranges on a standard Windows 10/11 installation (**actual gains depend o
 
 ---
 
+> [!WARNING]
+> **Advanced tool — Real risk of Windows damage.** Nesasio modifies Windows services, Registry keys, scheduled tasks, Firewall rules, and processes. Disabling the wrong components can cause **BSODs or boot failure** (`INACCESSIBLE_BOOT_DEVICE` `0x7B`), break **Microsoft Store / Xbox / `wt.exe` / VS Code or Antigravity integrated terminals** (`0xC0EA0001`), or break networking, audio, or hardware devices.
+> **Before applying any change, create a full backup of your important files and a Windows System Restore Point.** The automatic **`[SYSTEM]` shield** protects kernel drivers, boot-start services, and critical hardware entries, but **does not replace a backup**.
+
+---
+
 ## Installation & Quick Start
 
 - **Requirements**: Windows 10/11 (64-bit) and **Python 3.10+** in `PATH` (zero external `pip` packages).
@@ -80,7 +86,7 @@ Nesasio.bat
 python -B app\auditor_gui.py
 ```
 
-> On first launch, a one-time legal disclaimer and privacy notice is shown. If declined, the application exits immediately.
+> On first launch, a reinforced risk warning (with a direct button to create a System Restore Point) and a legal disclaimer are shown. If declined, the application exits immediately.
 
 ---
 

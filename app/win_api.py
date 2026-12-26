@@ -194,12 +194,15 @@ def require_admin_or_relaunch(script_path):
     return (rc or 0) <= 32
 
 
-def get_system_processes_snapshot():
+def get_system_processes_extended():
     """Lee 100% de los procesos del kernel (incluidos PPL/Sistema) vía NtQuerySystemInformation(5).
-    Devuelve (procs_by_name, pid_stats) donde pid_stats[pid] = (handles, ram_mb, cpu_sec, io_bytes).
+    Devuelve (procs_by_name, pid_stats, pid_meta) donde:
+      pid_stats[pid] = (handles, ram_priv_mb, cpu_sec, rd_bytes, wr_bytes)
+      pid_meta[pid]  = {ppid, ws_mb, priv_mb, threads, name, session, create_time, cpu_sec, handles, rd_bytes, wr_bytes}
     """
     procs = {}
     pid_stats = {}
+    pid_meta = {}
     sz = wintypes.ULONG(256 * 1024)
     buf = None
     for _ in range(8):
@@ -210,27 +213,54 @@ def get_system_processes_snapshot():
             sz.value = max(ret.value + 65536, sz.value * 2)
             continue
         if st != 0:
-            return get_all_processes(), {}
+            return get_all_processes(), {}, {}
         break
     else:
-        return get_all_processes(), {}
+        return get_all_processes(), {}, {}
 
     off = 0
     while True:
         spi = _SystemProcessInfo.from_buffer(buf, off)
         pid = int(spi.UniqueProcessId or 0)
+        ppid = int(spi.InheritedFromUniqueProcessId or 0)
         raw_name = spi.ImageName.Buffer or ("System Idle Process" if pid == 0 else "System")
         base = raw_name[:-4] if raw_name.lower().endswith(".exe") else raw_name
         key = base.lower()
         procs.setdefault(key, []).append(pid)
-        ram_bytes = spi.WorkingSetPrivateSize if spi.WorkingSetPrivateSize > 0 else spi.PrivatePageCount
+        priv_bytes = spi.WorkingSetPrivateSize if spi.WorkingSetPrivateSize > 0 else spi.PrivatePageCount
+        ws_bytes = spi.WorkingSetSize if spi.WorkingSetSize > 0 else priv_bytes
         cpu_sec = (spi.KernelTime + spi.UserTime) / 1e7
         rd_bytes = max(0, int(spi.ReadTransferCount))
         wr_bytes = max(0, int(spi.WriteTransferCount))
-        pid_stats[pid] = (int(spi.HandleCount), ram_bytes / (1024.0 * 1024.0), cpu_sec, rd_bytes, wr_bytes)
+        h_cnt = int(spi.HandleCount)
+        priv_mb = priv_bytes / (1024.0 * 1024.0)
+        ws_mb = ws_bytes / (1024.0 * 1024.0)
+        pid_stats[pid] = (h_cnt, priv_mb, cpu_sec, rd_bytes, wr_bytes)
+        pid_meta[pid] = {
+            "ppid": ppid,
+            "name": base,
+            "raw_name": raw_name,
+            "ws_mb": ws_mb,
+            "priv_mb": priv_mb,
+            "threads": int(spi.NumberOfThreads),
+            "session": int(spi.SessionId),
+            "create_time": int(spi.CreateTime),
+            "handles": h_cnt,
+            "cpu_sec": cpu_sec,
+            "rd_bytes": rd_bytes,
+            "wr_bytes": wr_bytes,
+        }
         if not spi.NextEntryOffset:
             break
         off += spi.NextEntryOffset
+    return procs, pid_stats, pid_meta
+
+
+def get_system_processes_snapshot():
+    """Lee 100% de los procesos del kernel (incluidos PPL/Sistema) vía NtQuerySystemInformation(5).
+    Devuelve (procs_by_name, pid_stats) donde pid_stats[pid] = (handles, ram_mb, cpu_sec, io_bytes).
+    """
+    procs, pid_stats, _ = get_system_processes_extended()
     return procs, pid_stats
 
 
@@ -321,8 +351,90 @@ def _hidden_startupinfo():
     return si
 
 
-def run_ps_elevated(ps_code, visible=False, cwd=None, on_done=None, on_progress=None):
-    """Ejecuta PowerShell elevado mediante archivo .ps1 temporal (sin limite de longitud en ShellExecuteExW)."""
+def run_ps_elevated(ps_code, visible=False, cwd=None, on_done=None, on_progress=None, cancel_event=None):
+    """Ejecuta PowerShell elevado mediante archivo .ps1 temporal (streaming en tiempo real si ya es Admin)."""
+    def _cleanup(*paths):
+        for p in paths:
+            try:
+                os.remove(p)
+            except OSError as exc:
+                _LOG.debug("Temp cleanup skipped (%s): %s", p, exc)
+
+    if is_admin() and not visible:
+        fd_ps, ps_path = tempfile.mkstemp(prefix="deter_", suffix=".ps1")
+        os.close(fd_ps)
+        wrapped = (
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
+            "$OutputEncoding = [System.Text.Encoding]::UTF8\n"
+            "$ErrorActionPreference = 'Continue'\n"
+            f"& {{\n{ps_code}\n}} *>&1 | ForEach-Object {{ $_.ToString() }}\n"
+        )
+        with open(ps_path, "w", encoding="utf-8-sig") as f:
+            f.write(wrapped)
+
+        def _stream_worker():
+            output_lines = []
+            cancelled = False
+            rc = 1
+            proc = None
+            try:
+                proc = subprocess.Popen(
+                    ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps_path],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    bufsize=1,
+                    cwd=cwd,
+                    startupinfo=_hidden_startupinfo(),
+                )
+                stop_watch = threading.Event()
+                if cancel_event is not None:
+                    def _cancel_watcher():
+                        nonlocal cancelled
+                        while not stop_watch.is_set() and proc.poll() is None:
+                            if cancel_event.wait(0.15):
+                                if proc.poll() is None:
+                                    cancelled = True
+                                    run_cmd_silent(["taskkill.exe", "/F", "/T", "/PID", str(proc.pid)], timeout=4)
+                                    try:
+                                        proc.kill()
+                                    except OSError:
+                                        pass
+                                break
+
+                    threading.Thread(target=_cancel_watcher, daemon=True).start()
+
+                try:
+                    if proc.stdout is not None:
+                        for raw in proc.stdout:
+                            clean = raw.strip()
+                            if clean:
+                                output_lines.append(clean)
+                                if on_progress:
+                                    on_progress(clean)
+                finally:
+                    stop_watch.set()
+                rc = proc.wait()
+            except (OSError, subprocess.SubprocessError) as exc:
+                output_lines.append(f"[ERROR] {exc}")
+                rc = 1
+            finally:
+                if proc is not None and proc.stdout is not None:
+                    try:
+                        proc.stdout.close()
+                    except OSError:
+                        pass
+                _cleanup(ps_path)
+            if cancel_event is not None and cancel_event.is_set():
+                cancelled = True
+            if on_done:
+                on_done((rc == 0 and not cancelled), "\n".join(output_lines))
+
+        threading.Thread(target=_stream_worker, daemon=True).start()
+        return True
+
     fd_log, log_path = tempfile.mkstemp(prefix="deter_", suffix=".log")
     os.close(fd_log)
     fd_ps, ps_path = tempfile.mkstemp(prefix="deter_", suffix=".ps1")
@@ -330,6 +442,8 @@ def run_ps_elevated(ps_code, visible=False, cwd=None, on_done=None, on_progress=
 
     log_esc = log_path.replace("'", "''")
     wrapped = (
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
+        "$OutputEncoding = [System.Text.Encoding]::UTF8\n"
         "$ErrorActionPreference = 'Continue'\n"
         f"& {{\n{ps_code}\n}} *>&1 | ForEach-Object {{ $_.ToString() | Out-File -FilePath '{log_esc}' -Encoding UTF8 -Append }}\n"
     )
@@ -339,56 +453,64 @@ def run_ps_elevated(ps_code, visible=False, cwd=None, on_done=None, on_progress=
     flag = "" if visible else "-WindowStyle Hidden "
     params = f'-NoProfile -ExecutionPolicy Bypass {flag}-File "{ps_path}"'
 
-    sei = _ShellExecuteInfoW()
-    sei.cbSize = ctypes.sizeof(_ShellExecuteInfoW)
-    sei.fMask = 0x00000040 | 0x00000400  # SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI
-    sei.lpVerb = "runas"
-    sei.lpFile = "powershell.exe"
-    sei.lpParameters = params
-    sei.lpDirectory = cwd
-    sei.nShow = 1 if visible else 0
-
-    def _cleanup(*paths):
-        for p in paths:
-            try:
-                os.remove(p)
-            except OSError as exc:
-                _LOG.debug("Temp cleanup skipped (%s): %s", p, exc)
-
-    if not shell32.ShellExecuteExW(ctypes.byref(sei)):
-        _cleanup(log_path, ps_path)
-        if on_done:
-            on_done(False, "Operacion cancelada o sin permisos UAC.")
-        return False
-
-    hproc = sei.hProcess
-
-    def _read_log():
+    def _read_log_lines():
         try:
             with open(log_path, encoding="utf-8-sig", errors="replace") as f:
-                return f.read().strip()
+                return [ln.strip() for ln in f.read().splitlines() if ln.strip()]
         except OSError:
-            return ""
+            return []
 
-    def _waiter():
+    def _elevated_worker():
+        sei = _ShellExecuteInfoW()
+        sei.cbSize = ctypes.sizeof(_ShellExecuteInfoW)
+        sei.fMask = 0x00000040 | 0x00000400  # SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI
+        sei.lpVerb = "runas"
+        sei.lpFile = "powershell.exe"
+        sei.lpParameters = params
+        sei.lpDirectory = cwd
+        sei.nShow = 1 if visible else 0
+
+        if not shell32.ShellExecuteExW(ctypes.byref(sei)):
+            _cleanup(log_path, ps_path)
+            if on_done:
+                on_done(False, "Operacion cancelada o sin permisos UAC.")
+            return
+
+        hproc = sei.hProcess
         code = wintypes.DWORD(0)
-        last_seen = ""
+        cancelled = False
+        emitted_count = 0
+
+        def _emit_new_lines():
+            nonlocal emitted_count
+            if not on_progress:
+                return
+            lines = _read_log_lines()
+            if len(lines) > emitted_count:
+                for ln in lines[emitted_count:]:
+                    on_progress(ln)
+                emitted_count = len(lines)
+
         if hproc:
-            while kernel32.WaitForSingleObject(hproc, 300) == 0x00000102:  # WAIT_TIMEOUT
-                if on_progress:
-                    txt = _read_log()
-                    lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
-                    if lines and lines[-1] != last_seen:
-                        last_seen = lines[-1]
-                        on_progress(last_seen)
-            kernel32.GetExitCodeProcess(hproc, ctypes.byref(code))
+            while kernel32.WaitForSingleObject(hproc, 200) == 0x00000102:  # WAIT_TIMEOUT
+                if cancel_event is not None and cancel_event.is_set():
+                    cancelled = True
+                    kernel32.TerminateProcess(hproc, 1)
+                    break
+                _emit_new_lines()
+            if cancelled:
+                kernel32.WaitForSingleObject(hproc, 1500)
+            else:
+                kernel32.GetExitCodeProcess(hproc, ctypes.byref(code))
             kernel32.CloseHandle(hproc)
-        log_txt = _read_log()
+
+        _emit_new_lines()
+        log_txt = "\n".join(_read_log_lines())
         _cleanup(log_path, ps_path)
         if on_done:
-            on_done(code.value == 0, log_txt)
+            on_done((code.value == 0 and not cancelled), log_txt)
 
-    threading.Thread(target=_waiter, daemon=True).start()
+    threading.Thread(target=_elevated_worker, daemon=True).start()
     return True
 
 
@@ -495,6 +617,35 @@ def read_service_start(service_name):
     return read_reg_dword(rf"HKLM:\SYSTEM\CurrentControlSet\Services\{service_name}", "Start")
 
 
+def get_service_metadata(service_name):
+    """Lee (Type, Start, ImagePath, DisplayName) de un servicio/driver desde el Registro."""
+    if not service_name:
+        return None, None, "", ""
+    sub = rf"SYSTEM\CurrentControlSet\Services\{service_name}"
+    svc_type = None
+    svc_start = None
+    image_path = ""
+    display_name = ""
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, sub, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as k:
+            for field in ("Type", "Start", "ImagePath", "DisplayName"):
+                try:
+                    val, _ = winreg.QueryValueEx(k, field)
+                except OSError:
+                    continue
+                if field == "Type" and isinstance(val, int):
+                    svc_type = val
+                elif field == "Start" and isinstance(val, int):
+                    svc_start = val
+                elif field == "ImagePath":
+                    image_path = str(val or "")
+                elif field == "DisplayName":
+                    display_name = str(val or "")
+    except OSError:
+        return None, None, "", ""
+    return svc_type, svc_start, image_path, display_name
+
+
 def query_all_scheduled_tasks():
     """Devuelve {full_task_name: status_code} para todas las tareas programadas del equipo.
     status_code es 'RUN', 'ENA' o 'DIS'.
@@ -544,7 +695,8 @@ def query_scheduled_tasks(target_paths, all_tasks=None):
                     short = full_name[len(tp):] if len(full_name) > len(tp) else full_name
                     issues.setdefault(tp, []).append(f"{code}:{short}")
             elif low_full == low_tp:
-                issues.setdefault(tp, []).append(f"{code}:{full_name.rsplit('\\', 1)[-1]}")
+                short = full_name.rsplit("\\", 1)[-1]
+                issues.setdefault(tp, []).append(f"{code}:{short}")
     return issues
 
 

@@ -100,19 +100,207 @@ def apply_window_icon(win, base_dir):
 
 
 class GlobalStatusBar:
-    """Stub silencioso de estado (barra inferior eliminada por diseño minimalista)."""
+    """Barra inferior de estado y progreso en vivo (con modo silencioso si no se monta en un widget)."""
 
-    def set_idle(self, _text):
-        pass
+    _SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
-    def start(self, _msg):
-        pass
+    def __init__(self, parent=None, on_open_log=None):
+        self._parent = parent
+        self._on_open_log = on_open_log
+        self._running = False
+        self._spin_idx = 0
+        self._start_ts = 0.0
+        self._after_id = None
+        self._cancel_cb = None
+        self._bar_mode = None
+        self._frame = None
+        if parent is None:
+            return
 
-    def update_detail(self, _line):
-        pass
+        import time as _time
+        self._time = _time
 
-    def finish(self, _ok, _msg):
-        pass
+        style = ttk.Style(parent)
+        style.configure(
+            "Dark.Horizontal.TProgressbar",
+            troughcolor=BG,
+            background=ACCENT,
+            bordercolor=BORDER,
+            lightcolor=ACCENT,
+            darkcolor=ACCENT,
+            thickness=8,
+        )
+
+        self._border = tk.Frame(parent, bg=BORDER, height=1)
+        self._border.pack(side="bottom", fill="x")
+        self._frame = tk.Frame(parent, bg=SURFACE, padx=12, pady=5)
+        self._frame.pack(side="bottom", fill="x")
+
+        left = tk.Frame(self._frame, bg=SURFACE)
+        left.pack(side="left", fill="x", expand=True)
+        self._lbl_dot = tk.Label(left, text="●", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9, "bold"), width=2)
+        self._lbl_dot.pack(side="left")
+        self._lbl_main = tk.Label(left, text="Listo", bg=SURFACE, fg=TEXT, font=("Segoe UI", 9, "bold"), anchor="w")
+        self._lbl_main.pack(side="left", padx=(2, 8))
+        self._lbl_detail = tk.Label(left, text="", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9), anchor="w")
+        self._lbl_detail.pack(side="left", fill="x", expand=True)
+
+        right = tk.Frame(self._frame, bg=SURFACE)
+        right.pack(side="right")
+        self._prog = ttk.Progressbar(right, orient="horizontal", length=160, mode="determinate", style="Dark.Horizontal.TProgressbar")
+        self._lbl_elapsed = tk.Label(right, text="", bg=SURFACE, fg=MUTED, font=("Consolas", 9), width=6, anchor="e")
+        self._btn_cancel = make_btn(right, "Cancelar", self._trigger_cancel, "danger", padx=8, pady=2, font_size=8)
+        self._btn_log = make_btn(right, "Registro", self._trigger_log, "neutral", padx=8, pady=2, font_size=8) if on_open_log else None
+        if self._btn_log:
+            self._btn_log.pack(side="right", padx=(6, 0))
+
+    def _alive(self):
+        try:
+            return self._frame is not None and bool(self._frame.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def _trigger_cancel(self):
+        cb = self._cancel_cb
+        if cb and self._running:
+            self._btn_cancel.config(state="disabled", text="Cancelando...")
+            self.update_detail("Cancelando operación en curso...")
+            cb()
+
+    def _trigger_log(self):
+        if self._on_open_log:
+            self._on_open_log()
+
+    def _stop_anim(self):
+        if self._after_id is not None and self._alive():
+            try:
+                self._frame.after_cancel(self._after_id)
+            except tk.TclError:
+                pass
+        self._after_id = None
+        if self._alive() and self._bar_mode == "indeterminate":
+            try:
+                self._prog.stop()
+            except tk.TclError:
+                pass
+        self._bar_mode = None
+
+    def _hide_running_widgets(self):
+        if not self._alive():
+            return
+        self._prog.pack_forget()
+        self._lbl_elapsed.pack_forget()
+        self._btn_cancel.pack_forget()
+        self._btn_cancel.config(state="normal", text="Cancelar")
+
+    def _tick(self):
+        if not self._running or not self._alive():
+            return
+        self._spin_idx = (self._spin_idx + 1) % len(self._SPINNER)
+        self._lbl_dot.config(text=self._SPINNER[self._spin_idx], fg=ACCENT)
+        elapsed = int(max(0.0, self._time.monotonic() - self._start_ts))
+        self._lbl_elapsed.config(text=f"{elapsed // 60:02d}:{elapsed % 60:02d}")
+        self._after_id = self._frame.after(150, self._tick)
+
+    def _detail_color(self, text):
+        low = text.lower()
+        if "[error]" in low or "error:" in low or "cancelad" in low:
+            return "#F87171"
+        if "esperando" in low or "[aviso]" in low or "solicitando cierre" in low:
+            return WARN
+        if "[ok]" in low:
+            return OK
+        return MUTED
+
+    def _clip(self, text, limit=110):
+        clean = " ".join(str(text or "").split())
+        return (clean[: limit - 1] + "…") if len(clean) > limit else clean
+
+    def set_idle(self, text):
+        if not self._alive():
+            return
+        self._running = False
+        self._cancel_cb = None
+        self._stop_anim()
+        self._hide_running_widgets()
+        self._lbl_dot.config(text="●", fg=MUTED)
+        self._lbl_main.config(text=self._clip(text, 80), fg=MUTED)
+        self._lbl_detail.config(text="", fg=MUTED)
+
+    def start(self, msg, total=None, on_cancel=None):
+        if not self._alive():
+            return
+        self._stop_anim()
+        self._running = True
+        self._cancel_cb = on_cancel
+        self._start_ts = self._time.monotonic()
+        self._spin_idx = 0
+        self._lbl_dot.config(text=self._SPINNER[0], fg=ACCENT)
+        self._lbl_main.config(text=self._clip(msg, 72), fg=TEXT)
+        self._lbl_detail.config(text="Iniciando...", fg=MUTED)
+        self._btn_cancel.config(state="normal", text="Cancelar")
+
+        anchor = self._btn_log
+        pack_kw = {"side": "right", "padx": (6, 0)}
+        if anchor is not None:
+            pack_kw["before"] = anchor
+
+        self._lbl_elapsed.config(text="00:00")
+        self._prog.pack_forget()
+        self._lbl_elapsed.pack_forget()
+        self._btn_cancel.pack_forget()
+
+        if on_cancel is not None:
+            self._btn_cancel.pack(**pack_kw)
+        self._lbl_elapsed.pack(**pack_kw)
+        if total and total > 0:
+            self._bar_mode = "determinate"
+            self._prog.config(mode="determinate", maximum=total, value=0)
+        else:
+            self._bar_mode = "indeterminate"
+            self._prog.config(mode="indeterminate", maximum=100, value=0)
+            self._prog.start(14)
+        self._prog.pack(**pack_kw)
+        self._after_id = self._frame.after(150, self._tick)
+
+    def update_progress(self, current, total, detail="", title=None):
+        if not self._alive():
+            return
+        if title:
+            self._lbl_main.config(text=self._clip(title, 72), fg=TEXT)
+        if total and total > 0:
+            if self._bar_mode != "determinate":
+                try:
+                    self._prog.stop()
+                except tk.TclError:
+                    pass
+                self._bar_mode = "determinate"
+                self._prog.config(mode="determinate")
+            self._prog.config(maximum=total, value=max(0, min(current, total)))
+        if detail:
+            clipped = self._clip(detail)
+            self._lbl_detail.config(text=clipped, fg=self._detail_color(clipped))
+
+    def update_detail(self, line):
+        if not self._alive() or not line:
+            return
+        clipped = self._clip(line)
+        self._lbl_detail.config(text=clipped, fg=self._detail_color(clipped))
+
+    def finish(self, ok, msg, detail=""):
+        if not self._alive():
+            return
+        self._running = False
+        self._cancel_cb = None
+        self._stop_anim()
+        self._hide_running_widgets()
+        self._lbl_dot.config(text="●", fg=OK if ok else "#F87171")
+        self._lbl_main.config(text=self._clip(msg, 88), fg=TEXT if ok else "#F87171")
+        if detail:
+            clipped = self._clip(detail)
+            self._lbl_detail.config(text=clipped, fg=self._detail_color(clipped))
+        else:
+            self._lbl_detail.config(text="", fg=MUTED)
 
 
 def make_scrollable(parent):
@@ -155,18 +343,26 @@ def _load_terms_text(base_dir):
     return ("\n\n" + ("─" * 68) + "\n\n").join(blocks).strip()
 
 
+def _open_restore_point_ui():
+    import subprocess
+    try:
+        subprocess.Popen(["SystemPropertiesProtection.exe"])
+    except OSError as exc:
+        _LOG.debug("Could not open SystemPropertiesProtection.exe: %s", exc)
+
+
 def show_terms_gate(root, base_dir):
     """Aviso legal y relevo de responsabilidad obligatorio de una sola vez antes de abrir la app."""
     accepted = [False]
     win = tk.Toplevel(root)
-    win.title("Nesasio — Aviso Legal y Relevo de Responsabilidad")
+    win.title("Nesasio — ADVERTENCIA CRÍTICA, Copia de Seguridad y Aviso Legal")
     win.configure(bg=BG)
     apply_window_icon(win, base_dir)
     win.update_idletasks()
-    w = min(740, max(620, win.winfo_screenwidth() - 80))
-    h = min(560, max(460, win.winfo_screenheight() - 100))
+    w = min(780, max(660, win.winfo_screenwidth() - 80))
+    h = min(640, max(520, win.winfo_screenheight() - 90))
     win.geometry(f"{w}x{h}+{max(0, (win.winfo_screenwidth() - w) // 2)}+{max(0, (win.winfo_screenheight() - h) // 2)}")
-    win.minsize(620, 440)
+    win.minsize(640, 500)
     win.attributes("-topmost", True)
 
     hdr = tk.Frame(win, bg=SURFACE, padx=16, pady=12)
@@ -180,9 +376,31 @@ def show_terms_gate(root, base_dir):
             _LOG.debug("logo_32.png load skipped: %s", exc)
     hdr_txt = tk.Frame(hdr, bg=SURFACE)
     hdr_txt.pack(side="left")
-    tk.Label(hdr_txt, text="Nesasio — Aviso Legal, Relevo de Responsabilidad y Privacidad", bg=SURFACE, fg=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")
-    tk.Label(hdr_txt, text="Debes leer y aceptar estas condiciones una única vez para utilizar Nesasio.", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(2, 0))
+    tk.Label(hdr_txt, text="Nesasio — ADVERTENCIA DE RIESGO, Copia de Seguridad y Aviso Legal", bg=SURFACE, fg=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")
+    tk.Label(hdr_txt, text="Lee atentamente los riesgos antes de continuar. Debes aceptar estas condiciones para usar Nesasio.", bg=SURFACE, fg="#FCA5A5", font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(2, 0))
     tk.Frame(win, bg=BORDER, height=1).pack(fill="x")
+
+    warn_box = tk.Frame(win, bg="#2C1216", highlightbackground=DANGER, highlightthickness=1, padx=14, pady=10)
+    warn_box.pack(fill="x", padx=16, pady=(12, 4))
+    tk.Label(
+        warn_box,
+        text="⚠  AVISO IMPORTANTE — RIESGO REAL DE DAÑOS GRAVES EN WINDOWS",
+        bg="#2C1216", fg="#FCA5A5", font=("Segoe UI", 10, "bold"), anchor="w",
+    ).pack(fill="x")
+    tk.Label(
+        warn_box,
+        text=(
+            "Modificar servicios, controladores, Registro, tareas programadas o Firewall puede causar daños graves:\n"
+            "  • Pantallazos azules o imposibilidad de arrancar Windows (ej. INACCESSIBLE_BOOT_DEVICE 0x7B).\n"
+            "  • Rotura de Microsoft Store, Xbox/Game Pass, Windows Terminal (wt.exe) o la terminal de VS Code /\n"
+            "    Antigravity si usa pwsh.exe de la Store (error 0xC0EA0001 / 3236560897).\n"
+            "  • Pérdida de red, audio, impresoras, drivers, datos o inestabilidad general del sistema.\n\n"
+            "RECOMENDACIÓN OBLIGATORIA: haz una COPIA DE SEGURIDAD completa de tus archivos importantes y crea\n"
+            "un PUNTO DE RESTAURACIÓN de Windows antes de aplicar cualquier cambio. Aunque Nesasio incluye el\n"
+            "escudo [SYSTEM] para blindar drivers y servicios críticos, no sustituye una copia de seguridad."
+        ),
+        bg="#2C1216", fg="#FECACA", font=("Segoe UI", 9), justify="left", anchor="w",
+    ).pack(fill="x", pady=(4, 0))
 
     ack_var = tk.BooleanVar(value=False)
 
@@ -204,6 +422,7 @@ def show_terms_gate(root, base_dir):
     foot.pack(side="bottom", fill="x")
     tk.Frame(win, bg=BORDER, height=1).pack(side="bottom", fill="x")
     make_btn(foot, "Rechazar y salir", _on_reject, "danger", 14, 6, 9).pack(side="left")
+    make_btn(foot, "Crear punto de restauración…", _open_restore_point_ui, "neutral", 12, 6, 9).pack(side="left", padx=(10, 0))
     btn_accept = make_btn(foot, "Aceptar y continuar", _on_accept, "primary", 16, 6, 9, state="disabled")
     btn_accept.config(bg=ELEVATED, fg=DIM, disabledforeground=DIM, cursor="arrow")
     btn_accept.pack(side="right")
@@ -212,13 +431,17 @@ def show_terms_gate(root, base_dir):
     chk_box.pack(side="bottom", fill="x")
     tk.Checkbutton(
         chk_box,
-        text="He leído y acepto la Licencia, el Relevo de Responsabilidad y el Acuerdo de Privacidad.\nAsumo bajo mi exclusiva responsabilidad los cambios que realice en mi sistema.",
+        text=(
+            "Entiendo que modificar Windows puede causar fallos graves (incluso pérdida de arranque o rotura de apps/terminales).\n"
+            "Sé que se recomienda hacer una copia de seguridad y un punto de restauración antes de aplicar cambios,\n"
+            "y acepto la Licencia, el Relevo de Responsabilidad y la Política de Privacidad bajo mi exclusiva responsabilidad."
+        ),
         variable=ack_var, command=_on_toggle, bg=BG, fg=TEXT, selectcolor=SURFACE,
         activebackground=BG, activeforeground=TEXT, font=("Segoe UI", 9, "bold"), justify="left", anchor="w", cursor="hand2",
     ).pack(fill="x", anchor="w")
 
     txt_wrap = tk.Frame(win, bg=BG, highlightbackground=BORDER, highlightthickness=1)
-    txt_wrap.pack(side="top", fill="both", expand=True, padx=16, pady=(12, 4))
+    txt_wrap.pack(side="top", fill="both", expand=True, padx=16, pady=(6, 4))
     txt = tk.Text(txt_wrap, bg=SURFACE, fg=TEXT, font=("Consolas", 9), wrap="word", relief="flat", padx=12, pady=10, highlightthickness=0, height=10)
     vsb = tk.Scrollbar(txt_wrap, orient="vertical", command=txt.yview, bg=BORDER, troughcolor=BG, activebackground="#3A4152", relief="flat", bd=0, width=10)
     txt.configure(yscrollcommand=vsb.set)

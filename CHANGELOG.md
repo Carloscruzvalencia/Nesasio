@@ -6,6 +6,21 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [
 
 ---
 
+## [Unreleased]
+
+### Añadido
+- **Blindaje `[SYSTEM]` para drivers y hardware crítico** (`app/shield_rules.py`): mantiene visibles todos los drivers de kernel, sistema de archivos (`Type` 1/2/8), arranque (`Start` 0/1), binarios `.sys`, procesos PPL/Defender y coincidencias por diccionario de hardware crítico (disco/NVMe/RAM/kernel/CPU/placa/USB/GPU/red/seguridad), con icono PNG **escudo rojo `SYSTEM`**, banner de aviso, detalle técnico y exclusión automática en acciones por lote, menú contextual, Guardián y *Siempre detener*.
+- **Progreso real en lote y cancelación**: `GlobalStatusBar` funcional (`app/panels.py`) con spinner, barra de progreso, cronómetro, botón *Cancelar* y ventana *Registro* en vivo; ejecución streaming y cancelable en `run_ps_elevated`; helpers `Stop-NesasioService` / `Start-NesasioService` con timeout acotado.
+- **Monitor de Rendimiento estilo Process Explorer** (`app/proc_inspect.py`, `app/perf_dialogs.py`, `app/performance_panel.py`): vista *Agrupado ↔ Árbol (PID)*, doble columna de RAM (`Priv. MB` y `WS MB`), `System Idle Process` e `Interrupts & DPCs`, iconos nativos `16×16`, `FileDescription` y `CompanyName`, coloreado semántico por tipo (Servicio, Usuario, UWP/AppContainer, Kernel/PPL, Suspendido), precisión CPU `< 0.01%`, *Inspector de proceso* (cmdline, firma Authenticode + catálogos `.cat`, servicios y DLLs), *Suspender/Reanudar* y *Buscar DLL*.
+- **Advertencias reales de impacto** en `app/catalogs.py` (`INACCESSIBLE_BOOT_DEVICE 0x7B`, `0xC0EA0001` en Store/Xbox/VS Code/Antigravity terminal, `RstMwService 7023`) y detección `ACTIVO (IFEO pendiente)` en Auditoría.
+- **Aviso legal y de riesgo reforzado (`terms_accepted_v2`)**: banner crítico con ejemplos de daños reales, recomendación explícita de copia de seguridad y botón directo *Crear punto de restauración…*.
+
+### Corregido
+- Compatibilidad con **Python 3.11** en `app/win_api.py` (extraída expresión con `\` fuera del f-string).
+- Eliminada contención de `self.lock` en `app/auditor_gui.py` durante acciones/escaneos, preservando selección múltiple y scroll al refrescar.
+
+---
+
 ## [2.0.0] — 2026-12-18
 
 ### Añadido

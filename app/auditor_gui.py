@@ -7,8 +7,10 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from audit_engine import (
+    PS_BATCH_HELPERS,
     SVC_KINDS,
     AuditItem,
+    build_batch_ps_script,
     build_delete_cmd,
     build_disable_cmd,
     build_enable_cmd,
@@ -16,10 +18,13 @@ from audit_engine import (
     discover_and_persist_items,
     eval_item,
     force_stop_item,
+    is_item_shielded,
     load_items_from_script,
     neutralize_item,
+    refresh_item_shield,
     svc_pattern,
 )
+from shield_rules import build_system_shield_png_b64
 from catalogs import (
     CLOUD_SYNC_SERVICES,
     CORE_WINDOWS_SERVICES,
@@ -60,6 +65,7 @@ from win_api import (
     get_all_services,
     get_ci_policy_status,
     get_sac_cip_path,
+    get_service_metadata,
     get_steam_path,
     is_admin,
     load_deter_config,
@@ -76,7 +82,7 @@ from win_api import (
 _LOG = logging.getLogger("nesasio")
 
 FILTER_OPTIONS = [
-    "Todos", "Con inicios (> 0)", "Activos ahora", "Todos los Servicios",
+    "Todos", "Blindados [SYSTEM]", "Con inicios (> 0)", "Activos ahora", "Todos los Servicios",
     "Nuevos (últimas 24h)", "Nuevos (últimos 7 días)",
     "Detectado activo (PC)", "Tareas descubiertas (PC)",
     "Telemetría y Diagnóstico", "Red y Acceso Remoto", "Xbox, Gaming y Store",
@@ -159,6 +165,12 @@ class AuditorApp:
         self._sort_desc = False
         self._active_tab = "audit"
         self._search_placeholder = True
+        self._batch_running = False
+        self._batch_cancel_event = None
+        self._force_scan_running = False
+        self._log_win = None
+        self._log_text = None
+        self._batch_buttons = ()
 
         root.title("Nesasio v2.0.0")
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
@@ -253,9 +265,9 @@ class AuditorApp:
             self._tab_btns[tid], self._tab_lines[tid] = b, line
         tk.Frame(self.root, bg=BORDER, height=1).pack(fill="x")
 
+        self.status_bar = GlobalStatusBar(self.root, on_open_log=self._open_activity_log)
         body = tk.Frame(self.root, bg=BG)
         body.pack(fill="both", expand=True)
-        self.status_bar = GlobalStatusBar()
         self._tab_frames = {tid: tk.Frame(body, bg=BG) for tid in ("perf", "audit", "tweaks", "apps")}
         self._build_audit_tab(self._tab_frames["audit"])
         self._perf_shutdown = build_performance_tab(
@@ -324,13 +336,16 @@ class AuditorApp:
         self._build_audit_toolbar(tab)
         tframe = tk.Frame(tab, bg=BG, highlightbackground=BORDER, highlightthickness=1)
         tframe.pack(fill="both", expand=True, padx=12)
+        self._shield_icon = tk.PhotoImage(data=build_system_shield_png_b64())
         cols = ("nombre", "categoria", "estado", "inicios", "tiempo", "descubierto", "impacto", "detalle")
-        self.tree = ttk.Treeview(tframe, columns=cols, show="headings", style="Dark.Treeview", selectmode="extended")
+        self.tree = ttk.Treeview(tframe, columns=cols, show="tree headings", style="Dark.Treeview", selectmode="extended")
+        self.tree.heading("#0", text="Blindaje")
+        self.tree.column("#0", width=82, minwidth=76, stretch=False, anchor="center")
         for cid, h, w, anc in [
-            ("nombre", "Nombre", 185, "w"), ("categoria", "Categoría", 150, "w"),
-            ("estado", "Estado", 145, "w"), ("inicios", "Inicios", 58, "center"),
-            ("tiempo", "Tiempo activo", 94, "center"), ("descubierto", "Descubierto", 155, "w"),
-            ("impacto", "Posible impacto", 320, "w"), ("detalle", "Detalle", 180, "w"),
+            ("nombre", "Nombre", 180, "w"), ("categoria", "Categoría", 160, "w"),
+            ("estado", "Estado", 140, "w"), ("inicios", "Inicios", 58, "center"),
+            ("tiempo", "Tiempo activo", 92, "center"), ("descubierto", "Descubierto", 148, "w"),
+            ("impacto", "Posible impacto", 320, "w"), ("detalle", "Detalle", 200, "w"),
         ]:
             self.tree.heading(cid, text=h, command=lambda c=cid: self._sort_by(c))
             self.tree.column(cid, width=w, anchor=anc, minwidth=55)
@@ -339,6 +354,7 @@ class AuditorApp:
         self.tree.pack(side="left", fill="both", expand=True)
         vsb.pack(side="right", fill="y")
         for tag, bg, fg in [
+            ("shielded_active", "#2C1216", "#FCA5A5"), ("shielded", "#221215", "#F87171"),
             ("active", "#261316", "#F87171"), ("has_starts", "#241D12", WARN),
             ("re_enabled", "#241D12", WARN), ("ok_e", BG, MUTED), ("ok_o", ZEBRA_ALT, MUTED),
             ("missing_e", BG, DIM), ("missing_o", ZEBRA_ALT, DIM),
@@ -349,7 +365,15 @@ class AuditorApp:
         self.tree.bind("<Control-a>", lambda _e: self._select_all_visible())
         self.tree.bind("<Escape>", lambda _e: self._clear_selection())
 
-        sbar = tk.Frame(tab, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=8)
+        self._shield_banner = tk.Frame(tab, bg="#2C1216", highlightbackground=DANGER, highlightthickness=1, padx=12, pady=6)
+        self._shield_banner_lbl_icon = tk.Label(self._shield_banner, image=self._shield_icon, bg="#2C1216")
+        self._shield_banner_lbl_icon.pack(side="left", padx=(0, 8))
+        self._shield_banner_lbl = tk.Label(self._shield_banner, text="", bg="#2C1216", fg="#FECACA", font=("Segoe UI", 9), justify="left", anchor="w", wraplength=920)
+        self._shield_banner_lbl.pack(side="left", fill="x", expand=True)
+        self._shield_banner_btn = _btn(self._shield_banner, "Ver detalle", self._show_selected_shield_info, "danger", 8, 2, 8)
+        self._shield_banner_btn.pack(side="right", padx=(8, 0))
+
+        self._audit_sbar = sbar = tk.Frame(tab, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=8)
         sbar.pack(fill="x", padx=12, pady=(8, 8))
         _btn(sbar, "Seleccionar todos", self._select_all_visible, "neutral", 10, 4, 9, tip="Selecciona todas las filas visibles para actuar en lote.").pack(side="left", padx=(0, 6))
         _btn(sbar, "Quitar selección", self._clear_selection, "neutral", 10, 4, 9, tip="Deselecciona las filas marcadas.").pack(side="left", padx=(0, 10))
@@ -360,6 +384,7 @@ class AuditorApp:
         self.btn_sel_auto = _btn(sbar, "Habilitar", self._act_enable, "neutral", 10, 4, 9, state="disabled", tip="Vuelve a activar el servicio en modo Automático.")
         self.btn_sel_manual = _btn(sbar, "Manual", self._act_manual, "neutral", 10, 4, 9, state="disabled", tip="Deja el servicio en modo Manual.")
         self.btn_sel_disable = _btn(sbar, "Deshabilitar", self._act_disable, "primary", 12, 4, 9, state="disabled", tip="Detiene y bloquea los elementos seleccionados para que no vuelvan a arrancar.")
+        self._batch_buttons = (self.btn_sel_disable, self.btn_sel_manual, self.btn_sel_auto, self.btn_sel_stop, self.btn_sel_delete)
         for b in (self.btn_sel_delete, self.btn_sel_stop, self.btn_sel_auto, self.btn_sel_manual, self.btn_sel_disable):
             b.pack(side="right", padx=(6, 0))
 
@@ -430,14 +455,19 @@ class AuditorApp:
             self.status_bar.set_idle("Modo Guardián desactivado")
 
     def _guardian_neutralize(self, it, svcs):  # validator-ignore: F4-AI-SLOP
-        now = time.monotonic()
-        if now - self._guardian_cooldown.get(it.key, 0.0) < 20.0:
+        if is_item_shielded(it):
             return
-        self._guardian_cooldown[it.key] = now
+        now = time.monotonic()
+        with self.lock:
+            if now - self._guardian_cooldown.get(it.key, 0.0) < 20.0:
+                return
+            self._guardian_cooldown[it.key] = now
         if neutralize_item(it, svcs):
-            self.guardian_blocks += 1
+            with self.lock:
+                self.guardian_blocks += 1
+                total_blocks = self.guardian_blocks
             self._append_log("Guardián (auto-bloqueo)", f"Neutralizado automáticamente: {it.nombre}")
-            msg = f"Guardián · Auto-bloqueado: {it.nombre} (Total: {self.guardian_blocks})"
+            msg = f"Guardián · Auto-bloqueado: {it.nombre} (Total: {total_blocks})"
             self.root.after(0, lambda m=msg: self.status_bar.finish(True, m))
 
     def _restore_persisted_discoveries(self):  # validator-ignore: F4-AI-SLOP
@@ -455,6 +485,10 @@ class AuditorApp:
                 kind = entry.get("kind", "sys")
                 cat = entry.get("categoria") or ("Tarea descubierta (PC)" if kind == "task" else "Detectado activo (PC)")
                 it = AuditItem(key, entry["nombre"], cat, kind, expected_dword=4 if kind == "sys" else 0)
+                if kind in SVC_KINDS and "*" not in it.nombre:
+                    st_t, st_s, img, dname = get_service_metadata(it.nombre)
+                    it.meta_loaded = True
+                    refresh_item_shield(it, svc_type=st_t, svc_start=st_s, image_path=img, display_name=dname)
                 it.first_seen_ts = entry["first_seen_ts"]
                 it.descubierto = format_discovery_age(entry)
                 self.items.append(it)
@@ -498,6 +532,8 @@ class AuditorApp:
         flt = self.filter_var.get()
         if flt == "Todos":
             return True
+        if flt == "Blindados [SYSTEM]":
+            return is_item_shielded(it)
         if flt == "Con inicios (> 0)":
             return it.inicios > 0
         if flt == "Activos ahora":
@@ -515,6 +551,8 @@ class AuditorApp:
         return it.categoria == flt
 
     def _tag_for(self, it, idx):  # validator-ignore: F4-AI-SLOP
+        if is_item_shielded(it):
+            return "shielded_active" if it.is_active_now else "shielded"
         if it.is_active_now:
             return "active"
         if it.is_re_enabled:
@@ -527,7 +565,11 @@ class AuditorApp:
         return "ok_e" if even else "ok_o"
 
     def _populate_tree(self):  # validator-ignore: F4-AI-SLOP
-        self.tree.delete(*self.tree.get_children())
+        prev_sel = self.tree.selection()
+        try:
+            y0 = self.tree.yview()[0]
+        except (tk.TclError, IndexError):
+            y0 = 0.0
         with self.lock:
             visible = [it for it in self.items if self._matches(it)]
             if self._sort_col:
@@ -539,8 +581,15 @@ class AuditorApp:
                     "detalle": lambda x: x.detalle.lower(),
                 }
                 visible.sort(key=key_map[self._sort_col], reverse=self._sort_desc)
-            for idx, it in enumerate(visible):
-                self.tree.insert("", "end", iid=it.key, values=it.row_values(), tags=(self._tag_for(it, idx),))
+            rows = [(it.key, it.row_values(), self._tag_for(it, idx), is_item_shielded(it)) for idx, it in enumerate(visible)]
+        self.tree.delete(*self.tree.get_children())
+        for key, vals, tag, shielded in rows:
+            self.tree.insert("", "end", iid=key, text="", image=self._shield_icon if shielded else "", values=vals, tags=(tag,))
+        keep_sel = [k for k in prev_sel if self.tree.exists(k)]
+        if keep_sel:
+            self.tree.selection_set(keep_sel)
+        if y0 > 0.0:
+            self.tree.yview_moveto(y0)
 
     def _sort_by(self, col):  # validator-ignore: F4-AI-SLOP
         self._sort_desc = (not self._sort_desc) if self._sort_col == col else (col in ("inicios", "tiempo", "descubierto"))
@@ -566,22 +615,131 @@ class AuditorApp:
     def _append_log(self, title, body):  # validator-ignore: F4-AI-SLOP
         ts = time.strftime("%H:%M:%S")
         clean = (body or "").strip() or "(Sin salida adicional de PowerShell)"
-        self._log_entries.append(f"[{ts}] === {title} ===\n{clean}\n")
+        entry = f"[{ts}] === {title} ===\n{clean}\n"
+        self._log_entries.append(entry)
+        self.root.after(0, lambda e=entry: self._append_log_widget(e))
 
-    def _exec_action(self, label, ps_code, on_extra_done=None):  # validator-ignore: F4-AI-SLOP
-        self.status_bar.start(label)
+    def _append_log_widget(self, text):  # validator-ignore: F4-AI-SLOP
+        if self._log_text is None:
+            return
+        try:
+            if not self._log_text.winfo_exists():
+                self._log_text = None
+                return
+            self._log_text.config(state="normal")
+            self._log_text.insert("end", text + ("\n" if not text.endswith("\n") else ""))
+            self._log_text.see("end")
+            self._log_text.config(state="disabled")
+        except tk.TclError:
+            self._log_text = None
+
+    def _open_activity_log(self):  # validator-ignore: F4-AI-SLOP
+        if self._log_win is not None:
+            try:
+                if self._log_win.winfo_exists():
+                    self._log_win.deiconify()
+                    self._log_win.lift()
+                    self._log_win.focus_force()
+                    return
+            except tk.TclError:
+                pass
+        win = tk.Toplevel(self.root)
+        win.title("Nesasio — Registro de actividad")
+        win.configure(bg=BG)
+        win.geometry("760x440")
+        win.minsize(540, 300)
+        apply_window_icon(win, self.base_dir)
+        self._log_win = win
+
+        top = tk.Frame(win, bg=SURFACE, padx=12, pady=8)
+        top.pack(fill="x")
+        tk.Label(top, text="Registro en vivo de operaciones", bg=SURFACE, fg=TEXT, font=("Segoe UI", 10, "bold")).pack(side="left")
+
+        def _copy_all():
+            content = "\n".join(self._log_entries)
+            win.clipboard_clear()
+            win.clipboard_append(content)
+            self.status_bar.update_detail("Registro copiado al portapapeles")
+
+        def _clear_all():
+            self._log_entries.clear()
+            if self._log_text and self._log_text.winfo_exists():
+                self._log_text.config(state="normal")
+                self._log_text.delete("1.0", "end")
+                self._log_text.config(state="disabled")
+
+        _btn(top, "Limpiar", _clear_all, "neutral", 9, 3, 9).pack(side="right", padx=(6, 0))
+        _btn(top, "Copiar", _copy_all, "neutral", 9, 3, 9).pack(side="right")
+
+        wrap = tk.Frame(win, bg=BG, highlightbackground=BORDER, highlightthickness=1)
+        wrap.pack(fill="both", expand=True, padx=12, pady=(8, 12))
+        txt = tk.Text(wrap, bg=BG, fg=TEXT, insertbackground=TEXT, font=("Consolas", 9), relief="flat", bd=0, wrap="word", padx=10, pady=8)
+        vsb = ttk.Scrollbar(wrap, orient="vertical", command=txt.yview, style="Dark.Vertical.TScrollbar")
+        txt.configure(yscrollcommand=vsb.set)
+        txt.pack(side="left", fill="both", expand=True)
+        vsb.pack(side="right", fill="y")
+        txt.insert("1.0", "\n".join(self._log_entries))
+        txt.see("end")
+        txt.config(state="disabled")
+        self._log_text = txt
+
+        def _close_log():
+            self._log_text = None
+            self._log_win = None
+            win.destroy()
+
+        win.protocol("WM_DELETE_WINDOW", _close_log)
+
+    def _set_batch_buttons_enabled(self, enabled):  # validator-ignore: F4-AI-SLOP
+        if enabled:
+            self._on_select()
+            return
+        for b in self._batch_buttons:
+            b.config(state="disabled")
+
+    def _cancel_active_batch(self):  # validator-ignore: F4-AI-SLOP
+        ev = self._batch_cancel_event
+        if ev is not None and not ev.is_set():
+            ev.set()
+            self._append_log("Cancelación", "Cancelación solicitada por el usuario.")
+
+    def _exec_action(self, label, ps_code, on_extra_done=None, include_helpers=False):  # validator-ignore: F4-AI-SLOP
+        if self._batch_running:
+            self.status_bar.update_detail("Ya hay una operación en curso. Espera o pulsa Cancelar.")
+            return
+        cancel_ev = threading.Event()
+        self._batch_running = True
+        self._batch_cancel_event = cancel_ev
+        self._set_batch_buttons_enabled(False)
+        self.status_bar.start(label, total=None, on_cancel=self._cancel_active_batch)
+        full_ps = f"{PS_BATCH_HELPERS}\n{ps_code}" if include_helpers else ps_code
+
+        def _on_progress(ln):
+            if ln.startswith("@@WAIT|"):
+                msg = ln.split("|", 1)[1]
+                self.root.after(0, lambda m=msg: self.status_bar.update_detail(m))
+                return
+            self.root.after(0, lambda line=ln: (self.status_bar.update_detail(line), self._append_log_widget(line)))
 
         def _done(ok, log_txt):
-            self._append_log(f"{label} ({'OK' if ok else 'AVISO/ERROR'})", log_txt)
+            cancelled = cancel_ev.is_set()
+            status_tag = "CANCELADO" if cancelled else ("OK" if ok else "AVISO/ERROR")
+            self._append_log(f"{label} ({status_tag})", log_txt)
 
             def _ui():
+                self._batch_running = False
+                self._batch_cancel_event = None
                 if self.is_closing:
                     return
+                self._set_batch_buttons_enabled(True)
                 self._force_scan_now()
                 if on_extra_done:
                     on_extra_done()
-                if ok:
-                    pending = sum(1 for it in self.items if it.estado == "Pendiente de reinicio")
+                if cancelled:
+                    self.status_bar.finish(False, f"{label} cancelado por el usuario")
+                elif ok:
+                    with self.lock:
+                        pending = sum(1 for it in self.items if it.estado == "Pendiente de reinicio")
                     note = " · Reinicia Windows para aplicar cambios en memoria" if (pending or "optimize_system.ps1" in label) else ""
                     self.status_bar.finish(True, f"{label} · Vista actualizada{note}")
                 else:
@@ -589,22 +747,130 @@ class AuditorApp:
 
             self.root.after(0, _ui)
 
-        run_ps_elevated(ps_code, visible=False, cwd=self.base_dir, on_done=_done, on_progress=lambda ln: self.root.after(0, lambda: self.status_bar.update_detail(ln)))
+        run_ps_elevated(full_ps, visible=False, cwd=self.base_dir, on_done=_done, on_progress=_on_progress, cancel_event=cancel_ev)
+
+    def _run_batch_items(self, label, action_verb, entries):  # validator-ignore: F4-AI-SLOP
+        if not entries:
+            return
+        if self._batch_running:
+            self.status_bar.update_detail("Ya hay una operación en curso. Espera o pulsa Cancelar.")
+            return
+        total = len(entries)
+        cancel_ev = threading.Event()
+        self._batch_running = True
+        self._batch_cancel_event = cancel_ev
+        self._set_batch_buttons_enabled(False)
+        self.status_bar.start(f"{label} (0/{total})", total=total, on_cancel=self._cancel_active_batch)
+        self.lbl_selected.config(text=f"Iniciando {action_verb.lower()} {total} elemento(s)...", fg=ACCENT)
+        ps_code = build_batch_ps_script(action_verb, entries)
+
+        stats = {"step": 0, "ok": 0, "warn": 0, "err": 0, "last_name": ""}
+
+        def _on_progress(ln):
+            if ln.startswith("@@STEP|"):
+                parts = ln.split("|", 4)
+                if len(parts) == 5:
+                    try:
+                        idx = int(parts[1])
+                        tot = int(parts[2])
+                    except ValueError:
+                        return
+                    verb, name = parts[3], parts[4]
+                    stats["step"] = idx
+                    stats["last_name"] = name
+                    done_prev = max(0, idx - 1)
+                    title = f"{label} ({idx}/{tot})"
+                    detail = f"{verb}: {name}"
+
+                    def _ui_step(d=done_prev, t=tot, ti=title, de=detail, s_idx=idx):
+                        if self.is_closing:
+                            return
+                        self.status_bar.update_progress(d, t, detail=de, title=ti)
+                        self.lbl_selected.config(text=f"Procesando {s_idx}/{t} · {de}", fg=TEXT)
+                        if s_idx > 1 and (s_idx - 1) % 5 == 0:
+                            self._force_scan_now()
+
+                    self.root.after(0, _ui_step)
+                return
+
+            if ln.startswith("@@WAIT|"):
+                msg = ln.split("|", 1)[1]
+
+                def _ui_wait(m=msg):
+                    if self.is_closing:
+                        return
+                    self.status_bar.update_detail(m)
+                    cur = stats["step"]
+                    self.lbl_selected.config(text=f"Procesando {cur}/{total} · {m}", fg=WARN)
+
+                self.root.after(0, _ui_wait)
+                return
+
+            if ln.startswith("[OK]"):
+                stats["ok"] += 1
+            elif ln.startswith("[AVISO]"):
+                stats["warn"] += 1
+            elif ln.startswith("[ERROR]"):
+                stats["err"] += 1
+            self.root.after(0, lambda line=ln: (self.status_bar.update_detail(line), self._append_log_widget(line)))
+
+        def _done(ok, log_txt):
+            cancelled = cancel_ev.is_set()
+            status_tag = "CANCELADO" if cancelled else ("OK" if (ok and stats["err"] == 0) else "AVISO/ERROR")
+            self._append_log(f"{label} ({status_tag})", log_txt)
+
+            def _ui_done():
+                self._batch_running = False
+                self._batch_cancel_event = None
+                if self.is_closing:
+                    return
+                self._set_batch_buttons_enabled(True)
+                self._force_scan_now()
+                if cancelled:
+                    self.status_bar.finish(False, f"{label} · Cancelado tras {stats['step']}/{total}", detail=f"OK: {stats['ok']} · Avisos: {stats['warn']} · Errores: {stats['err']}")
+                    self.lbl_selected.config(text=f"Cancelado tras {stats['step']}/{total} elemento(s)", fg=WARN)
+                elif ok and stats["err"] == 0:
+                    extra_parts = []
+                    if stats["warn"]:
+                        extra_parts.append(f"{stats['warn']} en espera/aviso")
+                    extra = f" · {', '.join(extra_parts)}" if extra_parts else ""
+                    self.status_bar.finish(True, f"{label} · Completado ({total}/{total}){extra}", detail="Pulsa Registro para ver el detalle")
+                else:
+                    self.status_bar.finish(False, f"{label} · Finalizado con incidencias", detail=f"OK: {stats['ok']} · Avisos: {stats['warn']} · Errores: {stats['err']}")
+
+            self.root.after(0, _ui_done)
+
+        run_ps_elevated(ps_code, visible=False, cwd=self.base_dir, on_done=_done, on_progress=_on_progress, cancel_event=cancel_ev)
 
     def _force_scan_now(self):  # validator-ignore: F4-AI-SLOP
+        with self.lock:
+            if self._force_scan_running:
+                return
+            self._force_scan_running = True
+
         def _worker():
-            svcs, procs = get_all_services(), get_all_processes()
-            all_tasks = query_all_scheduled_tasks()
-            self._all_tasks_cache = all_tasks
-            self._all_tasks_lower = {k.lower(): v for k, v in all_tasks.items()}
-            self.cached_tasks = query_scheduled_tasks([i.nombre for i in self.items if i.kind == "task"], all_tasks=all_tasks)
-            self.last_task_query = time.monotonic()
-            with self.lock:
-                for it in self.items:
-                    active, re_en, est, det = eval_item(it, svcs, procs, self.cached_tasks, self._all_tasks_lower)
-                    it.was_active = it.is_active_now = active
-                    it.is_re_enabled, it.estado, it.detalle = re_en, est, det
-            self.root.after(0, self._populate_tree)
+            try:
+                svcs, procs = get_all_services(), get_all_processes()
+                all_tasks = query_all_scheduled_tasks()
+                with self.lock:
+                    items_snap = list(self.items)
+                    task_names = [i.nombre for i in items_snap if i.kind == "task"]
+                cached_tasks = query_scheduled_tasks(task_names, all_tasks=all_tasks)
+                all_tasks_lower = {k.lower(): v for k, v in all_tasks.items()}
+                results = [(it, eval_item(it, svcs, procs, cached_tasks, all_tasks_lower)) for it in items_snap]
+                with self.lock:
+                    self._all_tasks_cache = all_tasks
+                    self._all_tasks_lower = all_tasks_lower
+                    self.cached_tasks = cached_tasks
+                    self.last_task_query = time.monotonic()
+                    for it, (active, re_en, est, det) in results:
+                        it.was_active = it.is_active_now = active
+                        it.is_re_enabled, it.estado, it.detalle = re_en, est, det
+                if not self.is_closing:
+                    self.root.after(0, self._populate_tree)
+            finally:
+                with self.lock:
+                    self._force_scan_running = False
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -704,16 +970,122 @@ class AuditorApp:
         with self.lock:
             return [it for it in self.items if it.key in sel]
 
+    def _split_shielded(self, items):  # validator-ignore: F4-AI-SLOP
+        shielded = [it for it in items if is_item_shielded(it)]
+        safe = [it for it in items if not is_item_shielded(it)]
+        return shielded, safe
+
+    def _show_shield_info_dialog(self, it):  # validator-ignore: F4-AI-SLOP
+        info = getattr(it, "shield_info", None)
+        if not info:
+            return
+        trigs = "\n".join(f"  • {t}" for t in info.get("triggers", []))
+        type_str = f"0x{it.svc_type:X}" if isinstance(it.svc_type, int) else "N/A"
+        start_map = {0: "0 (Boot - arranque crítico)", 1: "1 (System - núcleo)", 2: "2 (Automático)", 3: "3 (Manual)", 4: "4 (Deshabilitado)"}
+        start_str = start_map.get(it.svc_start, str(it.svc_start) if it.svc_start is not None else "N/A")
+        img_str = it.image_path or "(sin ruta registrada)"
+        messagebox.showwarning(
+            f"Protección [SYSTEM] — {it.nombre}",
+            f"Elemento blindado: {it.nombre}\n"
+            f"Categoría: {info.get('category', 'Sistema')}\n\n"
+            f"Aviso:\n{info.get('reason', '')}\n\n"
+            "Todos sus datos siguen visibles en la tabla para que tengas control y transparencia total, "
+            "pero Nesasio bloquea detenerlo, deshabilitarlo o eliminarlo (incluso en lote o Guardián).\n\n"
+            f"Datos técnicos:\n  • Tipo: {type_str}\n  • Inicio: {start_str}\n  • Imagen: {img_str}\n\n"
+            f"Motivos del blindaje:\n{trigs}",
+        )
+
+    def _show_selected_shield_info(self):  # validator-ignore: F4-AI-SLOP
+        shielded, _ = self._split_shielded(self._selected_items())
+        if len(shielded) == 1:
+            self._show_shield_info_dialog(shielded[0])
+            return
+        if shielded:
+            preview = "\n".join(f"  • {it.nombre} — {it.shield_info.get('category', 'Sistema')}" for it in shielded[:12])
+            extra = f"\n  ... y {len(shielded) - 12} más." if len(shielded) > 12 else ""
+            messagebox.showwarning(
+                f"Elementos blindados [SYSTEM] ({len(shielded)})",
+                f"Hay {len(shielded)} elemento(s) crítico(s) protegidos por el escudo SYSTEM:\n\n"
+                f"{preview}{extra}\n\n"
+                "Se muestran todos sus datos para visibilidad total, pero Nesasio nunca permite "
+                "detenerlos, deshabilitarlos ni eliminarlos (tampoco en lote).",
+            )
+
+    def _guard_batch_targets(self, items, action_label):  # validator-ignore: F4-AI-SLOP
+        shielded, safe = self._split_shielded(items)
+        if not shielded:
+            return safe
+        preview = "\n".join(f"  • {it.nombre} [{it.shield_info.get('category', 'SYSTEM')}]" for it in shielded[:8])
+        extra = f"\n  ... y {len(shielded) - 8} más." if len(shielded) > 8 else ""
+        if not safe:
+            if len(shielded) == 1:
+                self._show_shield_info_dialog(shielded[0])
+            else:
+                messagebox.showwarning(
+                    f"Protección SYSTEM — {action_label} bloqueado",
+                    f"Los {len(shielded)} elemento(s) seleccionados están blindados como [SYSTEM]:\n\n"
+                    f"{preview}{extra}\n\n"
+                    "No se realizó ninguna acción para proteger el arranque y hardware crítico de Windows.",
+                )
+            self._append_log("Blindaje [SYSTEM]", f"Acción '{action_label}' bloqueada sobre {len(shielded)} elemento(s) protegido(s).")
+            return []
+        ok = messagebox.askyesno(
+            "Elementos blindados [SYSTEM] omitidos",
+            f"Has seleccionado {len(shielded)} elemento(s) blindados como [SYSTEM] (disco, RAM, núcleo o hardware crítico):\n\n"
+            f"{preview}{extra}\n\n"
+            f"Por seguridad, Nesasio los OMITIRÁ automáticamente y solo ejecutará '{action_label}' sobre "
+            f"los {len(safe)} elemento(s) restantes no protegidos.\n\n¿Continuar solo con los {len(safe)} elemento(s) seguros?",
+        )
+        if not ok:
+            return []
+        self._append_log("Blindaje [SYSTEM]", f"Se omitieron {len(shielded)} elemento(s) [SYSTEM] en '{action_label}'.")
+        return safe
+
+    def _update_shield_banner(self, shielded, safe):  # validator-ignore: F4-AI-SLOP
+        if not shielded:
+            self._shield_banner.pack_forget()
+            return
+        if len(shielded) == 1 and not safe:
+            it = shielded[0]
+            info = it.shield_info or {}
+            msg = f"SYSTEM BLINDADO — {it.nombre} ({info.get('category', 'Sistema')}): {info.get('reason', '')}"
+        elif not safe:
+            msg = f"SYSTEM BLINDADO — Los {len(shielded)} elementos seleccionados están protegidos (disco, RAM, núcleo o hardware crítico). Se muestran todos sus datos, pero ninguna acción se ejecutará."
+        else:
+            msg = f"ATENCIÓN — La selección incluye {len(shielded)} elemento(s) SYSTEM blindado(s) que serán omitidos automáticamente. Solo se actuará sobre los {len(safe)} elemento(s) no protegidos."
+        self._shield_banner_lbl.config(text=msg)
+        self._shield_banner.pack(fill="x", padx=12, pady=(8, 0), before=self._audit_sbar)
+
     def _on_select(self, _e=None):  # validator-ignore: F4-AI-SLOP
+        if self._batch_running:
+            return
         items = self._selected_items()
         if not items:
+            self._update_shield_banner([], [])
             self.lbl_selected.config(text="Selecciona una o varias filas (Ctrl/Shift+clic)", fg=MUTED)
-            for b in (self.btn_sel_disable, self.btn_sel_manual, self.btn_sel_auto, self.btn_sel_stop, self.btn_sel_delete):
+            for b in self._batch_buttons:
                 b.config(state="disabled")
             return
-        lbl = f"Seleccionado: {items[0].nombre}  [{items[0].categoria}]" if len(items) == 1 else f"Seleccionados: {len(items)} elementos (acción en lote)"
+        shielded, safe = self._split_shielded(items)
+        self._update_shield_banner(shielded, safe)
+        if not safe:
+            lbl = (
+                f"🛡 SYSTEM BLINDADO: {shielded[0].nombre} — Solo lectura"
+                if len(shielded) == 1
+                else f"🛡 {len(shielded)} elementos SYSTEM blindados — Solo lectura"
+            )
+            self.lbl_selected.config(text=lbl, fg="#FCA5A5")
+            for b in self._batch_buttons:
+                b.config(state="disabled")
+            return
+        if shielded:
+            lbl = f"Seleccionados: {len(safe)} modificables ({len(shielded)} SYSTEM omitidos)"
+        elif len(safe) == 1:
+            lbl = f"Seleccionado: {safe[0].nombre}  [{safe[0].categoria}]"
+        else:
+            lbl = f"Seleccionados: {len(safe)} elementos (acción en lote)"
         self.lbl_selected.config(text=lbl, fg=TEXT)
-        kinds = {it.kind for it in items}
+        kinds = {it.kind for it in safe}
         has_svc = bool(kinds & set(SVC_KINDS))
         self.btn_sel_disable.config(state="normal" if (has_svc or bool(kinds & {"task", "reg", "proc"})) else "disabled")
         self.btn_sel_manual.config(state="normal" if has_svc else "disabled")
@@ -722,7 +1094,8 @@ class AuditorApp:
         self.btn_sel_delete.config(state="normal" if (has_svc or "reg" in kinds) else "disabled")
 
     def _toggle_always_stop(self):  # validator-ignore: F4-AI-SLOP
-        targets = [it for it in self._selected_items() if it.kind in (*SVC_KINDS, "proc")]
+        raw_targets = [it for it in self._selected_items() if it.kind in (*SVC_KINDS, "proc")]
+        targets = self._guard_batch_targets(raw_targets, "Siempre detener (Auto-Kill)")
         if not targets:
             return
         all_on = all(it.key in self.always_stop_keys for it in targets)
@@ -752,28 +1125,35 @@ class AuditorApp:
             self._force_scan_now()
             return
         self._append_log("Siempre detener (ON)", f"Vigilando y deteniendo automáticamente: {names}")
-        self.status_bar.finish(True, f"Siempre detener activo para: {names}")
+        self.status_bar.start(f"Aplicando 'Siempre detener' ({len(targets)})", total=len(targets))
 
         def _kill_now():
             svcs, procs = get_all_services(), get_all_processes()
             hhmmss = time.strftime("%H:%M:%S")
-            with self.lock:
-                for it in targets:
-                    self._always_stop_kill(it, svcs, procs, hhmmss)
+            total_t = len(targets)
+            for idx, it in enumerate(targets, start=1):
+                self.root.after(0, lambda i=idx, tot=total_t, n=it.nombre: self.status_bar.update_progress(i - 1, tot, detail=f"Deteniendo: {n}"))
+                self._always_stop_kill(it, svcs, procs, hhmmss)
+            self.root.after(0, lambda n=names: self.status_bar.finish(True, f"Siempre detener activo para: {n}"))
             self._force_scan_now()
 
         threading.Thread(target=_kill_now, daemon=True).start()
 
     def _always_stop_kill(self, it, svcs, procs, hhmmss):  # validator-ignore: F4-AI-SLOP
-        now = time.monotonic()
-        if now - self._always_stop_cd.get(it.key, 0.0) < 1.5:
+        if is_item_shielded(it):
             return
-        self._always_stop_cd[it.key] = now
+        now = time.monotonic()
+        with self.lock:
+            if now - self._always_stop_cd.get(it.key, 0.0) < 1.5:
+                return
+            self._always_stop_cd[it.key] = now
         if force_stop_item(it, svcs, procs):
-            it.auto_stops += 1
-            it.inicios += 1
-            it.ultimo_inicio = hhmmss
-            self._append_log("Siempre detener (Auto-Kill)", f"Detenido automáticamente: {it.nombre} (total detenciones: {it.auto_stops})")
+            with self.lock:
+                it.auto_stops += 1
+                it.inicios += 1
+                it.ultimo_inicio = hhmmss
+                stops = it.auto_stops
+            self._append_log("Siempre detener (Auto-Kill)", f"Detenido automáticamente: {it.nombre} (total detenciones: {stops})")
 
     def _on_right_click(self, ev):  # validator-ignore: F4-AI-SLOP
         rid = self.tree.identify_row(ev.y)
@@ -785,11 +1165,23 @@ class AuditorApp:
         items = self._selected_items()
         if not items:
             return
-        suffix = f" ({len(items)})" if len(items) > 1 else ""
-        kinds = {it.kind for it in items}
-        has_svc = bool(kinds & set(SVC_KINDS))
-        killables = [it for it in items if it.kind in (*SVC_KINDS, "proc")]
+        shielded, safe = self._split_shielded(items)
         m = tk.Menu(self.root, tearoff=0, bg=SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground="#FFFFFF")
+        if not safe:
+            m.add_command(label="🛡 Blindado [SYSTEM] — Acción bloqueada", state="disabled")
+            m.add_command(label="Ver motivo del blindaje…", command=self._show_selected_shield_info)
+            try:
+                m.tk_popup(ev.x_root, ev.y_root)
+            finally:
+                m.grab_release()
+            return
+        if shielded:
+            m.add_command(label=f"ℹ {len(shielded)} elemento(s) SYSTEM serán omitidos", command=self._show_selected_shield_info)
+            m.add_separator()
+        suffix = f" ({len(safe)})" if (len(safe) > 1 or shielded) else ""
+        kinds = {it.kind for it in safe}
+        has_svc = bool(kinds & set(SVC_KINDS))
+        killables = [it for it in safe if it.kind in (*SVC_KINDS, "proc")]
         if killables:
             all_as = all(it.key in self.always_stop_keys for it in killables)
             m.add_command(label=f"Desactivar 'Siempre detener'{suffix}" if all_as else f"Siempre detener (Auto-Kill){suffix}", command=self._toggle_always_stop)
@@ -812,57 +1204,44 @@ class AuditorApp:
 
     def _run_batch(self, label, cmds):  # validator-ignore: F4-AI-SLOP
         if cmds:
-            self._exec_action(label, "\n".join(cmds))
+            self._exec_action(label, "\n".join(cmds), include_helpers=True)
 
     def _act_disable(self):  # validator-ignore: F4-AI-SLOP
-        cmds = [c for it in self._selected_items() if (c := build_disable_cmd(it))]
-        self._run_batch(f"Deshabilitar {len(cmds)} elemento(s)", cmds)
+        safe = self._guard_batch_targets(self._selected_items(), "Deshabilitar")
+        entries = [(it.nombre, c) for it in safe if (c := build_disable_cmd(it))]
+        self._run_batch_items(f"Deshabilitar {len(entries)} elemento(s)", "Deshabilitando", entries)
 
     def _act_manual(self):  # validator-ignore: F4-AI-SLOP
-        cmds = [
-            f"Get-Service -Name '{svc_pattern(it)}' -ErrorAction SilentlyContinue | ForEach-Object {{ Set-Service $_.Name -StartupType Manual -ErrorAction SilentlyContinue; reg.exe add \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\$($_.Name)\" /v Start /t REG_DWORD /d 3 /f | Out-Null; Write-Output \"[OK] Manual: $($_.Name)\" }}"
-            for it in self._selected_items() if it.kind in SVC_KINDS
+        safe = self._guard_batch_targets([it for it in self._selected_items() if it.kind in SVC_KINDS], "Poner en Manual")
+        entries = [
+            (
+                it.nombre,
+                f"Get-Service -Name '{svc_pattern(it)}' -ErrorAction SilentlyContinue | ForEach-Object {{ Set-Service $_.Name -StartupType Manual -ErrorAction SilentlyContinue; reg.exe add \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\$($_.Name)\" /v Start /t REG_DWORD /d 3 /f | Out-Null; Write-Output \"[OK] Manual: $($_.Name)\" }}",
+            )
+            for it in safe if not is_item_shielded(it)
         ]
-        self._run_batch(f"Pasar {len(cmds)} servicio(s) a Manual", cmds)
+        self._run_batch_items(f"Pasar {len(entries)} servicio(s) a Manual", "Pasando a Manual", entries)
 
     def _act_enable(self):  # validator-ignore: F4-AI-SLOP
-        cmds = [c for it in self._selected_items() if (c := build_enable_cmd(it))]
-        self._run_batch(f"Habilitar {len(cmds)} elemento(s)", cmds)
+        safe = self._guard_batch_targets(self._selected_items(), "Habilitar")
+        entries = [(it.nombre, c) for it in safe if (c := build_enable_cmd(it))]
+        self._run_batch_items(f"Habilitar {len(entries)} elemento(s)", "Habilitando", entries)
 
     def _act_stop(self):  # validator-ignore: F4-AI-SLOP
-        cmds = [c for it in self._selected_items() if (c := build_stop_cmd(it))]
-        self._run_batch(f"Detener {len(cmds)} elemento(s)", cmds)
+        safe = self._guard_batch_targets(self._selected_items(), "Detener")
+        entries = [(it.nombre, c) for it in safe if (c := build_stop_cmd(it))]
+        self._run_batch_items(f"Detener {len(entries)} elemento(s)", "Deteniendo", entries)
 
     def _act_delete(self):  # validator-ignore: F4-AI-SLOP
-        targets = [it for it in self._selected_items() if it.kind in SVC_KINDS or (it.kind == "reg" and it.extra_path)]
+        candidates = [it for it in self._selected_items() if it.kind in SVC_KINDS or (it.kind == "reg" and it.extra_path)]
+        targets = self._guard_batch_targets(candidates, "Eliminar")
         if not targets:
             return
         preview = ", ".join(it.nombre for it in targets[:10]) + ("..." if len(targets) > 10 else "")
         if not messagebox.askyesno("Confirmar eliminación en lote", f"¿ELIMINAR {len(targets)} elemento(s)?\n{preview}\n\nEsta acción ejecuta sc delete / Remove-ItemProperty."):
             return
-        cmds = [c for it in targets if (c := build_delete_cmd(it))]
-        self._run_batch(f"Eliminar {len(cmds)} elemento(s)", cmds)
-
-    def _process_scan_item(self, it, svcs, procs, delta, hhmmss):  # validator-ignore: F4-AI-SLOP
-        active, re_en, est, det = eval_item(it, svcs, procs, self.cached_tasks, self._all_tasks_lower)
-        is_always = it.key in self.always_stop_keys
-        if is_always and active:
-            self._always_stop_kill(it, svcs, procs, hhmmss)
-            est = f"Auto-deteniendo ({it.auto_stops})"
-            det = f"Siempre detener activo · {it.auto_stops} detención(es)"
-        else:
-            if active and not it.was_active:
-                it.inicios += 1
-                it.ultimo_inicio = hhmmss
-            if is_always:
-                est = f"Siempre detener ({it.auto_stops})"
-                det = f"Vigilado (Auto-Kill) · {det}"
-        if active:
-            it.active_seconds += delta
-        it.was_active = it.is_active_now = active
-        it.is_re_enabled, it.estado, it.detalle = re_en, est, det
-        if self.guardian_on and active and not is_always and it.kind in ("sys", "wild", "usr", "proc"):
-            self._guardian_neutralize(it, svcs)
+        entries = [(it.nombre, c) for it in targets if (c := build_delete_cmd(it))]
+        self._run_batch_items(f"Eliminar {len(entries)} elemento(s)", "Eliminando", entries)
 
     def _scan_loop(self):  # validator-ignore: F4-AI-SLOP
         while not self.is_closing:
@@ -876,11 +1255,18 @@ class AuditorApp:
 
             svcs, procs = get_all_services(), get_all_processes()
             run_discovery = False
+            with self.lock:
+                task_names = [i.nombre for i in self.items if i.kind == "task"]
+                cached_tasks = self.cached_tasks
+                all_tasks_lower = self._all_tasks_lower
             if now - self.last_task_query >= 4.0:
                 all_tasks = query_all_scheduled_tasks()
-                self._all_tasks_cache = all_tasks
-                self._all_tasks_lower = {k.lower(): v for k, v in all_tasks.items()}
-                self.cached_tasks = query_scheduled_tasks([i.nombre for i in self.items if i.kind == "task"], all_tasks=all_tasks)
+                all_tasks_lower = {k.lower(): v for k, v in all_tasks.items()}
+                cached_tasks = query_scheduled_tasks(task_names, all_tasks=all_tasks)
+                with self.lock:
+                    self._all_tasks_cache = all_tasks
+                    self._all_tasks_lower = all_tasks_lower
+                    self.cached_tasks = cached_tasks
                 self.last_task_query = now
                 if self._last_discovery_scan == 0.0 or (now - self._last_discovery_scan >= 30.0):
                     self._last_discovery_scan = now
@@ -888,8 +1274,44 @@ class AuditorApp:
 
             hhmmss = time.strftime("%H:%M:%S")
             with self.lock:
-                for it in self.items:
-                    self._process_scan_item(it, svcs, procs, delta, hhmmss)
+                items_snap = list(self.items)
+                always_keys = set(self.always_stop_keys)
+                guardian_active = self.guardian_on
+
+            eval_results = [(it, eval_item(it, svcs, procs, cached_tasks, all_tasks_lower)) for it in items_snap]
+            pending_always = []
+            pending_guardian = []
+
+            with self.lock:
+                for it, (active, re_en, est, det) in eval_results:
+                    shielded = is_item_shielded(it)
+                    is_always = (it.key in always_keys) and not shielded
+                    if is_always and active:
+                        pending_always.append(it)
+                        est = f"Auto-deteniendo ({it.auto_stops})"
+                        det = f"Siempre detener activo · {it.auto_stops} detención(es)"
+                    else:
+                        if active and not it.was_active:
+                            it.inicios += 1
+                            it.ultimo_inicio = hhmmss
+                        if is_always:
+                            est = f"Siempre detener ({it.auto_stops})"
+                            det = f"Vigilado (Auto-Kill) · {det}"
+                    if active:
+                        it.active_seconds += delta
+                    it.was_active = it.is_active_now = active
+                    it.is_re_enabled, it.estado, it.detalle = (False if shielded else re_en), est, det
+                    if guardian_active and active and not is_always and not shielded and it.kind in ("sys", "wild", "usr", "proc"):
+                        pending_guardian.append(it)
+
+            for it in pending_always:
+                if self.is_closing:
+                    break
+                self._always_stop_kill(it, svcs, procs, hhmmss)
+            for it in pending_guardian:
+                if self.is_closing:
+                    break
+                self._guardian_neutralize(it, svcs)
             if run_discovery:
                 self._auto_discover_and_persist(svcs, self._all_tasks_cache)
             time.sleep(1.0)
@@ -902,14 +1324,34 @@ class AuditorApp:
             activos = sum(it.is_active_now for it in self.items)
             inicios = sum(it.inicios for it in self.items)
             pending = sum(1 for it in self.items if it.estado == "Pendiente de reinicio")
-            if self._tree_needs_rebuild or self.filter_var.get() in ("Con inicios (> 0)", "Activos ahora", "Nuevos (últimas 24h)", "Nuevos (últimos 7 días)"):
+            rebuild = self._tree_needs_rebuild or self.filter_var.get() in ("Con inicios (> 0)", "Activos ahora", "Nuevos (últimas 24h)", "Nuevos (últimos 7 días)")
+            if rebuild:
                 self._tree_needs_rebuild = False
-                self._populate_tree()
+                snap = None
             else:
-                for idx, key in enumerate(self.tree.get_children()):
-                    it = next((x for x in self.items if x.key == key), None)
-                    if it:
-                        self.tree.item(key, values=it.row_values(), tags=(self._tag_for(it, idx),))
+                snap = {it.key: (it.row_values(), it.is_active_now, it.is_re_enabled, it.inicios, it.estado, is_item_shielded(it)) for it in self.items}
+
+        if rebuild:
+            self._populate_tree()
+        else:
+            for idx, key in enumerate(self.tree.get_children()):
+                data = snap.get(key)
+                if data is None:
+                    continue
+                vals, is_act, is_re, inic, est, shielded = data
+                if shielded:
+                    tag = "shielded_active" if is_act else "shielded"
+                elif is_act:
+                    tag = "active"
+                elif is_re:
+                    tag = "re_enabled"
+                elif inic > 0:
+                    tag = "has_starts"
+                elif est == "No instalado":
+                    tag = "missing_e" if idx % 2 == 0 else "missing_o"
+                else:
+                    tag = "ok_e" if idx % 2 == 0 else "ok_o"
+                self.tree.item(key, image=self._shield_icon if shielded else "", values=vals, tags=(tag,))
 
         elapsed = format_hms(time.monotonic() - self.session_start) if not self.is_paused else "PAUSA"
         self.pill_total.config(text=f"{total:3d} vigilados")
@@ -950,6 +1392,8 @@ class AuditorApp:
 
     def _force_exit(self):  # validator-ignore: F4-AI-SLOP
         self.is_closing = True
+        if self._batch_cancel_event is not None:
+            self._batch_cancel_event.set()
         try:
             self.discovery_store.flush(force=True)
         except OSError as exc:
@@ -965,12 +1409,12 @@ if __name__ == "__main__":
     _base = os.path.dirname(os.path.abspath(__file__))
     _cfg = load_deter_config(_base)
     root = tk.Tk()
-    if _cfg.get("terms_accepted_v1") is not True:
+    if _cfg.get("terms_accepted_v2") is not True:
         root.withdraw()
         if show_terms_gate(root, _base) is not True:
             root.destroy()
             sys.exit(0)
-        _cfg["terms_accepted_v1"] = True
+        _cfg["terms_accepted_v2"] = True
         save_deter_config(_base, _cfg)
         root.deiconify()
     app = AuditorApp(root)

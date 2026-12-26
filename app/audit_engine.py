@@ -4,10 +4,12 @@ import time
 
 from catalogs import CORE_WINDOWS_SERVICES, get_item_impact, get_service_category
 from discovery_store import format_discovery_age
+from shield_rules import evaluate_shield
 from win_api import (
     SERVICE_RUNNING,
     SERVICE_START_PENDING,
     format_hms,
+    get_service_metadata,
     read_reg_dword,
     read_reg_value,
     read_service_start,
@@ -17,6 +19,70 @@ from win_api import (
 
 SVC_KINDS = ("sys", "wild", "man", "usr")
 
+PS_BATCH_HELPERS = r"""
+function Stop-NesasioService([string]$SvcName, [int]$MaxWaitSec = 5) {
+    $s = Get-Service -Name $SvcName -ErrorAction SilentlyContinue
+    if (-not $s -or $s.Status -eq 'Stopped') { return }
+    Write-Output "@@WAIT|Solicitando cierre de $SvcName..."
+    & sc.exe stop $SvcName 2>&1 | Out-Null
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $lastSec = 0
+    while ($sw.Elapsed.TotalSeconds -lt $MaxWaitSec) {
+        Start-Sleep -Milliseconds 250
+        try { $s.Refresh() } catch { return }
+        if ($s.Status -eq 'Stopped') { return }
+        $sec = [int][Math]::Floor($sw.Elapsed.TotalSeconds)
+        if ($sec -gt $lastSec) {
+            $lastSec = $sec
+            Write-Output "@@WAIT|Esperando cierre de $SvcName ($sec/${MaxWaitSec}s)..."
+        }
+    }
+    Write-Output "[AVISO] $SvcName sigue deteniéndose tras ${MaxWaitSec}s (continuando...)"
+}
+
+function Start-NesasioService([string]$SvcName, [int]$MaxWaitSec = 4) {
+    $s = Get-Service -Name $SvcName -ErrorAction SilentlyContinue
+    if (-not $s -or $s.Status -eq 'Running') { return }
+    Write-Output "@@WAIT|Solicitando inicio de $SvcName..."
+    & sc.exe start $SvcName 2>&1 | Out-Null
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $lastSec = 0
+    while ($sw.Elapsed.TotalSeconds -lt $MaxWaitSec) {
+        Start-Sleep -Milliseconds 250
+        try { $s.Refresh() } catch { return }
+        if ($s.Status -eq 'Running') { return }
+        $sec = [int][Math]::Floor($sw.Elapsed.TotalSeconds)
+        if ($sec -gt $lastSec) {
+            $lastSec = $sec
+            Write-Output "@@WAIT|Esperando inicio de $SvcName ($sec/${MaxWaitSec}s)..."
+        }
+    }
+    Write-Output "[AVISO] $SvcName sigue iniciándose tras ${MaxWaitSec}s (continuando...)"
+}
+""".strip()
+
+
+def _sanitize_step_label(name):
+    return str(name).replace("|", "/").replace("\r", " ").replace("\n", " ").replace('"', "'").strip()
+
+
+def build_batch_ps_script(action_verb, entries):
+    """Construye un script PowerShell en lote con marcadores @@STEP y helpers con timeout acotado."""
+    total = len(entries)
+    safe_verb = _sanitize_step_label(action_verb)
+    parts = [PS_BATCH_HELPERS]
+    for idx, (display_name, cmd) in enumerate(entries, start=1):
+        safe_name = _sanitize_step_label(display_name)
+        parts.append(
+            f'Write-Output "@@STEP|{idx}|{total}|{safe_verb}|{safe_name}"\n'
+            "try {\n"
+            f"    {cmd}\n"
+            "} catch {\n"
+            f'    Write-Output "[ERROR] {safe_name}: $($_.Exception.Message)"\n'
+            "}"
+        )
+    return "\n".join(parts)
+
 
 class AuditItem:
     __slots__ = (
@@ -25,17 +91,23 @@ class AuditItem:
         "categoria",
         "descubierto",
         "detalle",
+        "display_name",
         "estado",
         "expected_dword",
         "extra_path",
         "first_seen_ts",
+        "image_path",
         "impacto",
         "inicios",
         "is_active_now",
         "is_re_enabled",
         "key",
         "kind",
+        "meta_loaded",
         "nombre",
+        "shield_info",
+        "svc_start",
+        "svc_type",
         "ultimo_inicio",
         "was_active",
     )
@@ -59,6 +131,16 @@ class AuditItem:
         self.is_active_now = False
         self.is_re_enabled = False
         self.was_active = False
+        self.svc_type = None
+        self.svc_start = None
+        self.image_path = ""
+        self.display_name = ""
+        self.meta_loaded = False
+        self.shield_info = evaluate_shield(
+            nombre, kind, core_services=CORE_WINDOWS_SERVICES,
+        )
+        if self.shield_info:
+            self.impacto = _format_shielded_impact(nombre, kind, self.shield_info)
 
     def reset(self):
         self.inicios = 0
@@ -120,16 +202,66 @@ def load_items_from_script(base_dir):
     return items, script_svcs, script_tasks
 
 
+def _format_shielded_impact(nombre, kind, shield_info):
+    specific = get_item_impact(nombre, kind)
+    generic = (
+        "Impacto bajo / servicio opcional",
+        "Sin impacto en uso normal (telemetria, diagnostico o updater)",
+        "Sin impacto en uso normal (tarea de telemetria o mantenimiento)",
+        "Bloquea telemetria, sugerencias o funciones en segundo plano",
+    )
+    if specific and specific not in generic:
+        return f"[SYSTEM BLINDADO] {specific}"
+    return f"[SYSTEM BLINDADO] {shield_info['reason']}"
+
+
+def is_item_shielded(it):
+    """Devuelve True si el elemento está blindado como [SYSTEM] y no admite acciones."""
+    if it is None:
+        return True
+    return bool(getattr(it, "shield_info", None))
+
+
+def refresh_item_shield(it, svc_type=None, svc_start=None, image_path="", display_name=""):
+    """Actualiza el blindaje [SYSTEM] usando metadatos reales del Registro y palabras clave críticas."""
+    if svc_type is not None:
+        it.svc_type = svc_type
+    if svc_start is not None:
+        it.svc_start = svc_start
+    if image_path:
+        it.image_path = image_path
+    if display_name:
+        it.display_name = display_name
+    info = evaluate_shield(
+        it.nombre,
+        it.kind,
+        svc_type=it.svc_type,
+        svc_start=it.svc_start,
+        image_path=it.image_path,
+        display_name=it.display_name,
+        core_services=CORE_WINDOWS_SERVICES,
+    )
+    it.shield_info = info
+    if info:
+        it.impacto = _format_shielded_impact(it.nombre, it.kind, info)
+        if it.categoria == "Detectado activo (PC)" and info.get("category"):
+            it.categoria = info["category"]
+    return info
+
+
 def svc_pattern(it):
     return (f"{it.nombre}*" if it.kind == "usr" else it.nombre).replace("'", "''")
 
 
 def build_disable_cmd(it):
+    if is_item_shielded(it):
+        return None
     if it.kind in SVC_KINDS:
         pat, tpl = svc_pattern(it), it.nombre.replace("'", "''")
         ps = (
             f"Get-Service -Name '{pat}' -ErrorAction SilentlyContinue | ForEach-Object {{ "
-            "Stop-Service $_.Name -Force -ErrorAction SilentlyContinue; Set-Service $_.Name -StartupType Disabled -ErrorAction SilentlyContinue; "
+            "if (Get-Command Stop-NesasioService -ErrorAction SilentlyContinue) { Stop-NesasioService $_.Name } else { Stop-Service $_.Name -Force -ErrorAction SilentlyContinue }; "
+            "Set-Service $_.Name -StartupType Disabled -ErrorAction SilentlyContinue; "
             "sc.exe config $_.Name start= disabled | Out-Null; sc.exe failure $_.Name reset= 0 actions= \"\" | Out-Null; "
             "$r = 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\' + $_.Name; "
             "if (Test-Path $r) { Set-ItemProperty $r -Name Start -Value 4 -Type DWord -Force -ErrorAction SilentlyContinue; "
@@ -179,8 +311,16 @@ def build_disable_cmd(it):
 
 
 def build_enable_cmd(it):
+    if is_item_shielded(it):
+        return None
     if it.kind in SVC_KINDS:
-        ps = f"Get-Service -Name '{svc_pattern(it)}' -ErrorAction SilentlyContinue | ForEach-Object {{ Set-Service $_.Name -StartupType Automatic -ErrorAction SilentlyContinue; reg.exe add \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\$($_.Name)\" /v Start /t REG_DWORD /d 2 /f | Out-Null; Start-Service $_.Name -ErrorAction SilentlyContinue; Write-Output \"[OK] Habilitado: $($_.Name)\" }}"
+        ps = (
+            f"Get-Service -Name '{svc_pattern(it)}' -ErrorAction SilentlyContinue | ForEach-Object {{ "
+            "Set-Service $_.Name -StartupType Automatic -ErrorAction SilentlyContinue; "
+            "reg.exe add \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\$($_.Name)\" /v Start /t REG_DWORD /d 2 /f | Out-Null; "
+            "if (Get-Command Start-NesasioService -ErrorAction SilentlyContinue) { Start-NesasioService $_.Name } else { Start-Service $_.Name -ErrorAction SilentlyContinue }; "
+            "Write-Output \"[OK] Habilitado: $($_.Name)\" }}"
+        )
         if it.kind == "usr":
             ps += f"; reg.exe add 'HKLM\\SYSTEM\\CurrentControlSet\\Services\\{it.nombre}' /v Start /t REG_DWORD /d 2 /f | Out-Null"
         return ps
@@ -197,8 +337,14 @@ def build_enable_cmd(it):
 
 
 def build_stop_cmd(it):
+    if is_item_shielded(it):
+        return None
     if it.kind in SVC_KINDS:
-        return f"Get-Service -Name '{svc_pattern(it)}' -ErrorAction SilentlyContinue | ForEach-Object {{ Stop-Service $_.Name -Force -ErrorAction SilentlyContinue; Write-Output \"[OK] Detenido: $($_.Name)\" }}"
+        return (
+            f"Get-Service -Name '{svc_pattern(it)}' -ErrorAction SilentlyContinue | ForEach-Object {{ "
+            "if (Get-Command Stop-NesasioService -ErrorAction SilentlyContinue) { Stop-NesasioService $_.Name } else { Stop-Service $_.Name -Force -ErrorAction SilentlyContinue }; "
+            "Write-Output \"[OK] Detenido: $($_.Name)\" }}"
+        )
     if it.kind == "proc":
         exe = it.nombre if it.nombre.lower().endswith(".exe") else f"{it.nombre}.exe"
         return f"taskkill.exe /F /IM '{exe}' /T 2>$null | Out-Null; Write-Output '[OK] Proceso detenido: {exe}'"
@@ -206,8 +352,14 @@ def build_stop_cmd(it):
 
 
 def build_delete_cmd(it):
+    if is_item_shielded(it):
+        return None
     if it.kind in SVC_KINDS:
-        return f"Get-Service -Name '{svc_pattern(it)}' -ErrorAction SilentlyContinue | ForEach-Object {{ Stop-Service $_.Name -Force -ErrorAction SilentlyContinue; sc.exe delete $_.Name | Out-Null; Write-Output \"[OK] Eliminado: $($_.Name)\" }}"
+        return (
+            f"Get-Service -Name '{svc_pattern(it)}' -ErrorAction SilentlyContinue | ForEach-Object {{ "
+            "if (Get-Command Stop-NesasioService -ErrorAction SilentlyContinue) { Stop-NesasioService $_.Name } else { Stop-Service $_.Name -Force -ErrorAction SilentlyContinue }; "
+            "sc.exe delete $_.Name | Out-Null; Write-Output \"[OK] Eliminado: $($_.Name)\" }}"
+        )
     if it.kind == "reg" and it.extra_path:
         return f"Remove-ItemProperty -Path '{it.extra_path}' -Name '{it.nombre}' -Force -ErrorAction SilentlyContinue; Write-Output '[OK] Politica eliminada: {it.nombre}'"
     return None
@@ -232,10 +384,19 @@ def eval_svcs(matches, exp_start, exp_lbl):
 
 
 def eval_item(it, svcs, procs, cached_tasks, all_tasks_lower):
+    if it.kind in SVC_KINDS and not it.meta_loaded and "*" not in it.nombre:
+        st_type, st_start, img, dname = get_service_metadata(it.nombre)
+        it.meta_loaded = True
+        refresh_item_shield(it, svc_type=st_type, svc_start=st_start, image_path=img, display_name=dname)
     if it.kind in ("sys", "man"):
         exp, lbl = (3, "Manual") if it.kind == "man" else (4, "Deshabilitado")
         matches = [v for k, v in svcs.items() if k.startswith(it.nombre[:-1].lower())] if it.nombre.endswith("*") else ([svcs[it.nombre.lower()]] if it.nombre.lower() in svcs else [])
-        return eval_svcs(matches, exp, lbl)
+        active, re_en, est, det = eval_svcs(matches, exp, lbl)
+        if it.shield_info:
+            re_en = False
+            trigs = ", ".join(it.shield_info.get("triggers", [])[:2])
+            det = f"Blindado ({trigs}) · {det}" if trigs else f"Blindado [SYSTEM] · {det}"
+        return active, re_en, est, det
     if it.kind == "wild":
         needle = it.nombre.strip("*").lower()
         return eval_svcs([v for k, v in svcs.items() if needle in k], 4, "Deshabilitado")
@@ -250,10 +411,13 @@ def eval_item(it, svcs, procs, cached_tasks, all_tasks_lower):
         return active, re_en, est, det
     if it.kind == "proc":
         pids = procs.get(it.nombre.lower())
-        if pids:
-            return True, False, "ACTIVO", "PID: " + ", ".join(map(str, pids[:4]))
         exe = it.nombre if it.nombre.lower().endswith(".exe") else f"{it.nombre}.exe"
         dbg = read_reg_value(rf"HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\{exe}", "Debugger")
+        if pids:
+            pid_txt = ", ".join(map(str, pids[:4]))
+            if dbg:
+                return True, True, "ACTIVO (IFEO pendiente)", f"Bloqueado en IFEO pero PID vivo: {pid_txt} (cerrar/reiniciar)"
+            return True, False, "ACTIVO", "PID: " + pid_txt
         return (False, False, "Detenido (Bloqueado IFEO)", "IFEO Debugger activo") if dbg else (False, False, "Detenido", "Sin procesos")
     if it.kind == "task":
         if not it.nombre.endswith("\\"):
@@ -277,6 +441,8 @@ def eval_item(it, svcs, procs, cached_tasks, all_tasks_lower):
 
 
 def neutralize_item(it, svcs):
+    if is_item_shielded(it):
+        return False
     did_act = False
     if it.kind in ("sys", "wild", "usr"):
         if it.kind == "wild":
@@ -298,6 +464,8 @@ def neutralize_item(it, svcs):
 
 
 def force_stop_item(it, svcs, procs):
+    if is_item_shielded(it):
+        return False
     did_act = False
     if it.kind == "proc":
         for pid in procs.get(it.nombre.lower(), []):
@@ -323,7 +491,7 @@ def force_stop_item(it, svcs, procs):
 
 
 def discover_and_persist_items(items, lock, discovery_store, svcs, all_tasks):
-    """Descubre servicios no esenciales activos y tareas programadas, persistiendo su fecha de descubrimiento."""
+    """Descubre servicios activos, drivers (mostrados con blindaje [SYSTEM]) y tareas programadas."""
     added_svcs, added_tasks = 0, 0
     now_ts = time.time()
     with lock:
@@ -335,16 +503,20 @@ def discover_and_persist_items(items, lock, discovery_store, svcs, all_tasks):
         for low, (real_name, state, _pid) in sorted(svcs.items()):
             if state not in (SERVICE_RUNNING, SERVICE_START_PENDING):
                 continue
-            base_low = low.split("_")[0]
-            if low in CORE_WINDOWS_SERVICES or base_low in CORE_WINDOWS_SERVICES:
-                continue
             if low in existing_names or any(low.startswith(p) for p in usr_prefixes) or any(w in low for w in wild_needles):
                 continue
             key = f"sys:{real_name}"
             if key.lower() in existing_keys:
                 continue
+            st_type, st_start, img, dname = get_service_metadata(real_name)
             it = AuditItem(key, real_name, "Detectado activo (PC)", "sys", expected_dword=4)
-            entry, _ = discovery_store.record(key, real_name, "sys", "Detectado activo (PC)", discovered_auto=True, now_ts=now_ts)
+            it.meta_loaded = True
+            info = refresh_item_shield(it, svc_type=st_type, svc_start=st_start, image_path=img, display_name=dname)
+            if info:
+                cat = info.get("category") or "Driver / Sistema [SYSTEM]"
+                it.categoria = cat
+                it.expected_dword = st_start if isinstance(st_start, int) else 0
+            entry, _ = discovery_store.record(key, real_name, "sys", it.categoria, discovered_auto=True, now_ts=now_ts)
             if entry:
                 it.first_seen_ts, it.descubierto = entry["first_seen_ts"], format_discovery_age(entry, now_ts)
             items.append(it)
