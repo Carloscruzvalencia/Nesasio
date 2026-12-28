@@ -1,7 +1,17 @@
-# Environment files
+# Environment files & credentials
 .env
 .env.*
 !.env.example
+*.key
+*.pem
+*.pfx
+*.p12
+*.jks
+credentials*.json
+secrets.*
+
+# Babel temporary sync directory
+.babel_sync/
 
 # Python
 __pycache__/

@@ -4,7 +4,7 @@
 
 <br/>
 
-<img src="assets/banner.png?v=2" alt="Nesasio Banner" width="480" />
+<img src="assets/banner.png?v=3" alt="Nesasio Banner" width="480" />
 
 # Nesasio
 ### Windows Services & Scheduled Tasks Auditing
@@ -24,6 +24,10 @@
 > **Nesasio** is a lightweight, native, 100% local Windows 10/11 tool specialized in inspecting running Windows services and scheduled tasks in real time and removing telemetry, background processes, and bloatware — with zero external dependencies and no opaque binaries.
 
 </div>
+
+> [!CAUTION]
+> **DANGER: THIS APP CAN DAMAGE AND DISABLE YOUR DEVICE. USE IT AT YOUR OWN RISK.**
+> Nesasio modifies Windows services, Registry keys, scheduled tasks, Firewall rules, and processes. Misuse can make your PC unbootable (`INACCESSIBLE_BOOT_DEVICE` `0x7B`), break Microsoft Store / VS Code or Antigravity terminals (`0xC0EA0001`), or cause data loss. **Create a full backup and a System Restore Point before changing anything.**
 
 ---
 
@@ -67,12 +71,6 @@ Typical ranges on a standard Windows 10/11 installation (**actual gains depend o
 
 ---
 
-> [!WARNING]
-> **Advanced tool — Real risk of Windows damage.** Nesasio modifies Windows services, Registry keys, scheduled tasks, Firewall rules, and processes. Disabling the wrong components can cause **BSODs or boot failure** (`INACCESSIBLE_BOOT_DEVICE` `0x7B`), break **Microsoft Store / Xbox / `wt.exe` / VS Code or Antigravity integrated terminals** (`0xC0EA0001`), or break networking, audio, or hardware devices.
-> **Before applying any change, create a full backup of your important files and a Windows System Restore Point.** The automatic **`[SYSTEM]` shield** protects kernel drivers, boot-start services, and critical hardware entries, but **does not replace a backup**.
-
----
-
 ## Installation & Quick Start
 
 - **Requirements**: Windows 10/11 (64-bit) and **Python 3.10+** in `PATH` (zero external `pip` packages).
@@ -99,6 +97,6 @@ See the full release history in **[CHANGELOG.md](CHANGELOG.md)** (`v1.0.0` → `
 ## Privacy, Disclaimer & License
 
 - **Privacy & Honesty ([PRIVACY.md](PRIVACY.md))**: 100% local execution, zero telemetry, zero analytics, and **zero user data extracted or used for AI training**.
-- **Disclaimer ([DISCLAIMER.md](DISCLAIMER.md))**: this tool modifies Windows services, Registry keys, scheduled tasks, Firewall rules, and processes at your own risk. Always create a System Restore Point before applying changes.
+- **EULA & Disclaimer ([EULA.md](EULA.md) · [DISCLAIMER.md](DISCLAIMER.md))**: this tool modifies Windows services, Registry keys, scheduled tasks, Firewall rules, and processes at your own risk. Always create a full backup and a System Restore Point before applying changes.
 - **Security ([SECURITY.md](SECURITY.md))**: GitHub Private Vulnerability Reporting enabled, or contact [a2carcruzinfo@gmail.com](mailto:a2carcruzinfo@gmail.com).
 - **License**: free and open-source under the **MIT License** ([LICENSE](LICENSE)).

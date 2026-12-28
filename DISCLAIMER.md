@@ -1,5 +1,9 @@
 # Additional Release of Liability & System Modification Disclaimer (Relevo Expreso de Responsabilidad)
 
+> **PELIGRO / DANGER — ESTA APP PUEDE DAÑAR E INHABILITAR TU DISPOSITIVO. ÚSALA BAJO TU PROPIO RIESGO.**
+> **THIS SOFTWARE CAN DAMAGE, CORRUPT, OR RENDER YOUR DEVICE UNBOOTABLE. USE IT ENTIRELY AT YOUR OWN RISK.**
+> Do NOT proceed without a full backup of your personal files and a Windows System Restore Point.
+
 1. **ASSUMPTION OF RISK (ASUNCIÓN TOTAL DE RIESGO)**
    This Software performs low-level administrative operations on Microsoft Windows, including modifying or disabling system services, Windows Registry keys, scheduled tasks, Firewall rules, installed packages, drivers, power plans, and active processes. By downloading, executing, or modifying this Software, you acknowledge that you do so entirely at your own risk.
 

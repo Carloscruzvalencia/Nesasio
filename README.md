@@ -4,7 +4,7 @@
 
 <br/>
 
-<img src="assets/banner.png?v=2" alt="Nesasio Banner" width="480" />
+<img src="assets/banner.png?v=3" alt="Nesasio Banner" width="480" />
 
 # Nesasio
 ### Auditoría de Servicios y Tareas de Windows
@@ -24,6 +24,10 @@
 > **Nesasio** es una herramienta nativa, ligera y 100 % local especializada en revisar servicios y tareas en ejecución de Windows 10/11 en tiempo real y eliminar telemetría, procesos en segundo plano y bloatware sin dependencias externas ni binarios opacos.
 
 </div>
+
+> [!CAUTION]
+> **PELIGRO: ESTA APP PUEDE DAÑAR E INHABILITAR TU DISPOSITIVO. ÚSALA BAJO TU PROPIO RIESGO.**
+> Nesasio modifica servicios, Registro, tareas programadas, Firewall y procesos de Windows. Un uso indebido puede dejar tu PC sin arrancar (`INACCESSIBLE_BOOT_DEVICE` `0x7B`), romper la Microsoft Store / terminal de VS Code o Antigravity (`0xC0EA0001`), o causar pérdida de datos. **Haz una copia de seguridad y crea un punto de restauración antes de tocar nada.**
 
 ---
 
@@ -67,12 +71,6 @@ Rangos orientativos en Windows 10/11 estándar (**dependiendo de tu hardware y p
 
 ---
 
-> [!WARNING]
-> **Uso avanzado — Riesgo real de daños en Windows.** Nesasio modifica servicios, Registro, tareas programadas, Firewall y procesos del sistema. Deshabilitar elementos equivocados puede provocar **pantallazos azules o imposibilidad de arrancar** (`INACCESSIBLE_BOOT_DEVICE` `0x7B`), romper **Microsoft Store / Xbox / `wt.exe` / terminal integrada de VS Code o Antigravity** (`0xC0EA0001`), o causar pérdida de red, audio o periféricos.
-> **Antes de aplicar cualquier cambio, realiza una copia de seguridad de tus archivos importantes y crea un Punto de restauración de Windows.** El blindaje automático **`[SYSTEM]`** protege drivers de kernel, arranque y hardware crítico, pero **no sustituye una copia de seguridad**.
-
----
-
 ## Instalación y Uso Rápido
 
 - **Requisitos**: Windows 10/11 (64 bits) y **Python 3.10+** en el `PATH` (cero paquetes `pip` externos).
@@ -99,6 +97,6 @@ Consulta la lista completa de mejoras y versiones en **[CHANGELOG.md](CHANGELOG.
 ## Privacidad, Responsabilidad y Licencia
 
 - **Privacidad y Honestidad ([PRIVACY.md](PRIVACY.md))**: ejecución 100 % local, cero telemetría, cero analítica y **cero extracción o uso de datos para entrenar modelos de IA**.
-- **Relevo de Responsabilidad ([DISCLAIMER.md](DISCLAIMER.md))**: esta herramienta modifica servicios, Registro, tareas programadas, Firewall y procesos de Windows bajo tu exclusiva responsabilidad. Crea siempre un punto de restauración antes de aplicar cambios.
+- **Relevo y EULA ([EULA.md](EULA.md) · [DISCLAIMER.md](DISCLAIMER.md))**: esta herramienta modifica servicios, Registro, tareas programadas, Firewall y procesos de Windows bajo tu exclusiva responsabilidad. Crea siempre una copia de seguridad y un punto de restauración antes de aplicar cambios.
 - **Seguridad ([SECURITY.md](SECURITY.md))**: reporte privado habilitado en GitHub y contacto directo en [a2carcruzinfo@gmail.com](mailto:a2carcruzinfo@gmail.com).
 - **Licencia**: software libre bajo **Licencia MIT** ([LICENSE](LICENSE)).

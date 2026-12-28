@@ -1409,12 +1409,12 @@ if __name__ == "__main__":
     _base = os.path.dirname(os.path.abspath(__file__))
     _cfg = load_deter_config(_base)
     root = tk.Tk()
-    if _cfg.get("terms_accepted_v2") is not True:
+    if _cfg.get("terms_accepted_v3") is not True:
         root.withdraw()
         if show_terms_gate(root, _base) is not True:
             root.destroy()
             sys.exit(0)
-        _cfg["terms_accepted_v2"] = True
+        _cfg["terms_accepted_v3"] = True
         save_deter_config(_base, _cfg)
         root.deiconify()
     app = AuditorApp(root)

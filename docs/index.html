@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Nesasio</title>
   <meta name="description" content="Suite nativa, ligera y 100 % local para auditoría en tiempo real de Windows 10/11, control de servicios, rendimiento, red, discos y privacidad sin telemetría." />
-  <link rel="icon" href="assets/favicon.ico" />
+  <link rel="icon" href="assets/favicon.ico?v=3" />
   <style>
     :root {
       --bg: #0F1115;
@@ -15,10 +15,12 @@
       --text: #F3F4F6;
       --muted: #9CA3AF;
       --dim: #6B7280;
-      --accent: #2563EB;
-      --accent-hover: #1D4ED8;
+      --accent: #DC2626;
+      --accent-hover: #B91C1C;
       --ok: #10B981;
       --warn: #F59E0B;
+      --danger-bg: #2C0D11;
+      --danger-border: #DC2626;
       --mono: "Cascadia Code", Consolas, "Courier New", monospace;
       --sans: "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     }
@@ -41,8 +43,7 @@
       position: sticky;
       top: 0;
       z-index: 40;
-      background: rgba(22, 25, 32, 0.92);
-      backdrop-filter: blur(8px);
+      background: var(--surface);
       border-bottom: 1px solid var(--border);
     }
     .nav {
@@ -132,6 +133,21 @@
       color: #FFFFFF;
     }
     .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .danger-banner {
+      max-width: 780px;
+      margin: 24px auto 0;
+      padding: 14px 18px;
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-border);
+      color: #FECACA;
+      text-align: left;
+      font-size: 13px;
+    }
+    .danger-banner strong { color: #FFFFFF; }
+    a:focus-visible, button:focus-visible, [data-zoom]:focus-visible {
+      outline: 2px solid #F87171;
+      outline-offset: 2px;
+    }
     .hero-note { margin-top: 14px; font-size: 12px; color: var(--dim); font-family: var(--mono); }
 
     /* Sections */
@@ -275,7 +291,7 @@
     <div class="container nav">
       <div class="nav-left">
         <a href="#top" class="brand">
-          <img src="assets/logo.png" alt="Nesasio" />
+          <img src="assets/logo.png?v=3" alt="Nesasio" />
           <span>NESASIO</span>
         </a>
         <a class="hub-link" href="https://carloscruzvalencia.github.io/" title="Volver al catálogo de aplicaciones">← Todas las apps</a>
@@ -293,7 +309,7 @@
   <main>
     <section class="hero">
       <div class="container">
-        <img class="hero-logo" src="assets/logo.png" alt="Nesasio" />
+        <img class="hero-logo" src="assets/logo.png?v=3" alt="Logo calavera ASCII de Nesasio" />
         <h1>NESASIO</h1>
         <p class="hero-desc">
           Suite nativa, ligera y estrictamente local para la auditoría en tiempo real de Windows 10/11, gobierno de servicios y políticas, control de rendimiento, red, discos y software.
@@ -313,6 +329,10 @@
           </a>
         </div>
         <div class="hero-note">Descomprime el .zip y ejecuta Nesasio.bat · Sin instaladores ni binarios opacos</div>
+        <div class="danger-banner" role="alert">
+          <strong>PELIGRO: ESTA APP PUEDE DAÑAR E INHABILITAR TU DISPOSITIVO. ÚSALA BAJO TU PROPIO RIESGO.</strong><br />
+          Un uso indebido puede impedir el arranque de Windows (<code>INACCESSIBLE_BOOT_DEVICE</code> <code>0x7B</code>), romper Microsoft Store o terminales de VS Code / Antigravity (<code>0xC0EA0001</code>) o causar pérdida de datos. <strong>Haz una copia de seguridad y un Punto de restauración antes de tocar nada.</strong>
+        </div>
       </div>
     </section>
 
@@ -326,7 +346,7 @@
           <article class="card">
             <span class="card-tag">WIN32 · 1s</span>
             <h3>Auditoría y Modo Guardián</h3>
-            <p>Vigila 181 servicios, procesos, tareas programadas y políticas cada segundo. Bloquea plantillas per-user (<code>_xxxxx</code>), limpia <code>TriggerInfo</code>, detecta <code>NOT_STOPPABLE</code> y protege 62 servicios críticos del núcleo.</p>
+            <p>Vigila servicios, procesos, tareas programadas y políticas cada segundo. Bloquea plantillas per-user (<code>_xxxxx</code>), limpia <code>TriggerInfo</code> y blinda automáticamente con escudo rojo <strong><code>SYSTEM</code></strong> los drivers de kernel, arranque y hardware crítico (siempre visibles, sin acciones destructivas).</p>
           </article>
           <article class="card">
             <span class="card-tag">HANDLES · RAM</span>
@@ -363,15 +383,15 @@
           <h2>Capturas de la Interfaz</h2>
           <p>Interfaz Windows 11 Mica Dark diseñada para legibilidad continua. Haz clic en cualquier captura para ampliarla.</p>
         </div>
-        <img class="shot-main" src="assets/audit.jpg?v=2" alt="Nesasio — Auditoría en tiempo real" data-zoom />
+        <img class="shot-main" src="assets/audit.jpg?v=2" alt="Nesasio — Auditoría en tiempo real" data-zoom tabindex="0" role="button" aria-label="Ampliar captura de Auditoría en tiempo real" />
         <div class="shot-row">
           <div class="shot-item">
-            <img src="assets/handles.png?v=2" alt="Nesasio — Monitor de Identificadores y RAM" data-zoom />
+            <img src="assets/handles.png?v=2" alt="Nesasio — Monitor de Identificadores y RAM" data-zoom tabindex="0" role="button" aria-label="Ampliar captura de Monitor de Identificadores" />
             <div class="shot-cap">Identificadores (Handles) y consumo de RAM por proceso</div>
           </div>
           <div class="shot-item">
-            <img src="assets/performance.png?v=2" alt="Nesasio — Rendimiento y ProBalance" data-zoom />
-            <div class="shot-cap">Rendimiento: ProBalance, prioridad/afinidad CPU, Game Booster y Sleep</div>
+            <img src="assets/performance.png?v=2" alt="Nesasio — Rendimiento y ProBalance" data-zoom tabindex="0" role="button" aria-label="Ampliar captura de Rendimiento" />
+            <div class="shot-cap">Rendimiento: vista Árbol (PID), Private/Working Set, Inspector y DLLs</div>
           </div>
         </div>
       </div>
@@ -443,9 +463,11 @@
             <a href="https://github.com/Carloscruzvalencia/Nesasio/blob/main/PRIVACY.md" target="_blank" rel="noopener">Leer PRIVACY.md →</a>
           </div>
           <div class="legal-box">
-            <h3>Relevo de Responsabilidad (MIT)</h3>
-            <p>Esta herramienta realiza cambios administrativos avanzados en Windows (servicios, Registro, Firewall, drivers y procesos). Su uso es bajo tu exclusiva responsabilidad. Los autores quedan exentos de cualquier reclamación legal, económica o técnica. Crea siempre un punto de restauración antes de aplicar cambios.</p>
-            <a href="https://github.com/Carloscruzvalencia/Nesasio/blob/main/LICENSE" target="_blank" rel="noopener">Leer LICENSE →</a>
+            <h3>Relevo de Responsabilidad y EULA (MIT)</h3>
+            <p><strong>Esta app puede dañar e inhabilitar tu dispositivo.</strong> Realiza cambios administrativos avanzados en Windows (servicios, Registro, Firewall, drivers y procesos). Su uso es bajo tu exclusiva responsabilidad. Haz siempre una copia de seguridad y un punto de restauración antes de aplicar cambios.</p>
+            <a href="https://github.com/Carloscruzvalencia/Nesasio/blob/main/EULA.md" target="_blank" rel="noopener">Leer EULA.md →</a> &nbsp;·&nbsp;
+            <a href="https://github.com/Carloscruzvalencia/Nesasio/blob/main/DISCLAIMER.md" target="_blank" rel="noopener">DISCLAIMER.md →</a> &nbsp;·&nbsp;
+            <a href="https://github.com/Carloscruzvalencia/Nesasio/blob/main/LICENSE" target="_blank" rel="noopener">LICENSE →</a>
           </div>
         </div>
       </div>
@@ -463,22 +485,38 @@
     </div>
   </footer>
 
-  <div class="lightbox" id="lightbox" aria-hidden="true">
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Vista ampliada de captura" aria-hidden="true">
     <img id="lightbox-img" src="" alt="Vista ampliada" />
   </div>
 
   <script>
     const lb = document.getElementById("lightbox");
     const lbImg = document.getElementById("lightbox-img");
+    let lastFocus = null;
+    function openLb(el) {
+      lastFocus = el;
+      lbImg.src = el.src;
+      lbImg.alt = el.alt || "Vista ampliada";
+      lb.classList.add("open");
+      lb.setAttribute("aria-hidden", "false");
+    }
+    function closeLb() {
+      lb.classList.remove("open");
+      lb.setAttribute("aria-hidden", "true");
+      if (lastFocus && lastFocus.focus) lastFocus.focus();
+    }
     document.querySelectorAll("[data-zoom]").forEach((el) => {
-      el.addEventListener("click", () => {
-        lbImg.src = el.src;
-        lb.classList.add("open");
+      el.addEventListener("click", () => openLb(el));
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openLb(el);
+        }
       });
     });
-    lb.addEventListener("click", () => lb.classList.remove("open"));
+    lb.addEventListener("click", closeLb);
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") lb.classList.remove("open");
+      if (e.key === "Escape" && lb.classList.contains("open")) closeLb();
     });
   </script>
 </body>

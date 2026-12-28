@@ -323,7 +323,7 @@ def make_scrollable(parent):
 def _load_terms_text(base_dir):
     proj_root = os.path.dirname(base_dir)
     blocks = []
-    for fname in ("LICENSE", "DISCLAIMER.md", "PRIVACY.md"):
+    for fname in ("LICENSE", "EULA.md", "DISCLAIMER.md", "PRIVACY.md"):
         fpath = os.path.join(proj_root, fname)
         if not os.path.isfile(fpath):
             continue
@@ -355,51 +355,50 @@ def show_terms_gate(root, base_dir):
     """Aviso legal y relevo de responsabilidad obligatorio de una sola vez antes de abrir la app."""
     accepted = [False]
     win = tk.Toplevel(root)
-    win.title("Nesasio — ADVERTENCIA CRÍTICA, Copia de Seguridad y Aviso Legal")
+    win.title("Nesasio — PELIGRO: PUEDE DAÑAR E INHABILITAR TU DISPOSITIVO")
     win.configure(bg=BG)
     apply_window_icon(win, base_dir)
     win.update_idletasks()
     w = min(780, max(660, win.winfo_screenwidth() - 80))
-    h = min(640, max(520, win.winfo_screenheight() - 90))
+    h = min(650, max(530, win.winfo_screenheight() - 90))
     win.geometry(f"{w}x{h}+{max(0, (win.winfo_screenwidth() - w) // 2)}+{max(0, (win.winfo_screenheight() - h) // 2)}")
-    win.minsize(640, 500)
+    win.minsize(640, 510)
     win.attributes("-topmost", True)
 
-    hdr = tk.Frame(win, bg=SURFACE, padx=16, pady=12)
+    hdr = tk.Frame(win, bg="#1A090B", padx=16, pady=12)
     hdr.pack(fill="x")
     logo_path = os.path.join(base_dir, "assets", "logo_32.png")
     if os.path.isfile(logo_path):
         try:
             win._logo_ref = tk.PhotoImage(file=logo_path)
-            tk.Label(hdr, image=win._logo_ref, bg=SURFACE).pack(side="left", padx=(0, 12))
+            tk.Label(hdr, image=win._logo_ref, bg="#1A090B").pack(side="left", padx=(0, 12))
         except tk.TclError as exc:
             _LOG.debug("logo_32.png load skipped: %s", exc)
-    hdr_txt = tk.Frame(hdr, bg=SURFACE)
+    hdr_txt = tk.Frame(hdr, bg="#1A090B")
     hdr_txt.pack(side="left")
-    tk.Label(hdr_txt, text="Nesasio — ADVERTENCIA DE RIESGO, Copia de Seguridad y Aviso Legal", bg=SURFACE, fg=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")
-    tk.Label(hdr_txt, text="Lee atentamente los riesgos antes de continuar. Debes aceptar estas condiciones para usar Nesasio.", bg=SURFACE, fg="#FCA5A5", font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(2, 0))
-    tk.Frame(win, bg=BORDER, height=1).pack(fill="x")
+    tk.Label(hdr_txt, text="PELIGRO — ESTA APP PUEDE DAÑAR E INHABILITAR TU DISPOSITIVO", bg="#1A090B", fg="#F87171", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+    tk.Label(hdr_txt, text="ÚSALA BAJO TU PROPIO RIESGO. Si no sabes exactamente qué haces, pulsa «Rechazar y salir».", bg="#1A090B", fg="#FECACA", font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(2, 0))
+    tk.Frame(win, bg=DANGER, height=2).pack(fill="x")
 
-    warn_box = tk.Frame(win, bg="#2C1216", highlightbackground=DANGER, highlightthickness=1, padx=14, pady=10)
+    warn_box = tk.Frame(win, bg="#360C11", highlightbackground=DANGER, highlightthickness=2, padx=14, pady=10)
     warn_box.pack(fill="x", padx=16, pady=(12, 4))
     tk.Label(
         warn_box,
-        text="⚠  AVISO IMPORTANTE — RIESGO REAL DE DAÑOS GRAVES EN WINDOWS",
-        bg="#2C1216", fg="#FCA5A5", font=("Segoe UI", 10, "bold"), anchor="w",
+        text="⛔  ADVERTENCIA CRÍTICA — RIESGO REAL DE DEJAR EL PC INUTILIZABLE",
+        bg="#360C11", fg="#FFFFFF", font=("Segoe UI", 10, "bold"), anchor="w",
     ).pack(fill="x")
     tk.Label(
         warn_box,
         text=(
-            "Modificar servicios, controladores, Registro, tareas programadas o Firewall puede causar daños graves:\n"
-            "  • Pantallazos azules o imposibilidad de arrancar Windows (ej. INACCESSIBLE_BOOT_DEVICE 0x7B).\n"
-            "  • Rotura de Microsoft Store, Xbox/Game Pass, Windows Terminal (wt.exe) o la terminal de VS Code /\n"
-            "    Antigravity si usa pwsh.exe de la Store (error 0xC0EA0001 / 3236560897).\n"
-            "  • Pérdida de red, audio, impresoras, drivers, datos o inestabilidad general del sistema.\n\n"
-            "RECOMENDACIÓN OBLIGATORIA: haz una COPIA DE SEGURIDAD completa de tus archivos importantes y crea\n"
-            "un PUNTO DE RESTAURACIÓN de Windows antes de aplicar cualquier cambio. Aunque Nesasio incluye el\n"
-            "escudo [SYSTEM] para blindar drivers y servicios críticos, no sustituye una copia de seguridad."
+            "Esta herramienta altera componentes críticos de Windows (servicios, Registro, tareas, Firewall, procesos y drivers).\n"
+            "Un cambio indebido PUEDE DAÑAR, DEJAR SIN ARRANQUE O INHABILITAR TU DISPOSITIVO:\n"
+            "  • Pantallazos azules o PC que no arranca (INACCESSIBLE_BOOT_DEVICE 0x7B / 0xC0000034).\n"
+            "  • Rotura de Microsoft Store, Xbox/Game Pass, Windows Terminal (wt.exe) o terminales de VS Code / Antigravity (0xC0EA0001).\n"
+            "  • Pérdida de red, audio, impresoras, controladores, archivos o corrupción del sistema operativo.\n\n"
+            "NO CONTINÚES sin una COPIA DE SEGURIDAD completa en otro disco/nube y un PUNTO DE RESTAURACIÓN.\n"
+            "El escudo [SYSTEM] reduce accidentes, pero NO garantiza cero fallos ni sustituye una copia de seguridad."
         ),
-        bg="#2C1216", fg="#FECACA", font=("Segoe UI", 9), justify="left", anchor="w",
+        bg="#360C11", fg="#FECACA", font=("Segoe UI", 9), justify="left", anchor="w",
     ).pack(fill="x", pady=(4, 0))
 
     ack_var = tk.BooleanVar(value=False)
@@ -432,9 +431,9 @@ def show_terms_gate(root, base_dir):
     tk.Checkbutton(
         chk_box,
         text=(
-            "Entiendo que modificar Windows puede causar fallos graves (incluso pérdida de arranque o rotura de apps/terminales).\n"
-            "Sé que se recomienda hacer una copia de seguridad y un punto de restauración antes de aplicar cambios,\n"
-            "y acepto la Licencia, el Relevo de Responsabilidad y la Política de Privacidad bajo mi exclusiva responsabilidad."
+            "Entiendo y acepto BAJO MI EXCLUSIVO RIESGO que ESTA APP PUEDE DAÑAR E INHABILITAR MI DISPOSITIVO,\n"
+            "dejar Windows sin arrancar o provocar pérdida de datos y programas. He realizado (o asumo no hacer)\n"
+            "una copia de seguridad y un punto de restauración, y acepto la Licencia, Relevo y Privacidad."
         ),
         variable=ack_var, command=_on_toggle, bg=BG, fg=TEXT, selectcolor=SURFACE,
         activebackground=BG, activeforeground=TEXT, font=("Segoe UI", 9, "bold"), justify="left", anchor="w", cursor="hand2",
