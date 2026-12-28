@@ -49,7 +49,7 @@ Typical ranges on a standard Windows 10/11 installation (**actual gains depend o
 | **Free RAM / Idle CPU** | **+0.8 GB to +2.5 GB** free RAM · Idle CPU down from 3–8% with spikes to **0–1% steady** |
 | **Kernel Handles** | **−25% to −45%** lower kernel handle pressure |
 | **Recent change diagnostics** | Instant (**24h / 7-day**) detection of any newly registered service or scheduled task after installing software |
-| **Focused footprint** | Laser-focused **2-tab** suite: **Performance** (ETW, Disk I/O, Inspector, DLL finder) and **Audit** (services/tasks with `[SYSTEM]` shield, `.reg` backups, and local audit trail) |
+| **Focused footprint** | Laser-focused **3-tab** suite: **Performance** (ETW, Disk I/O, Inspector, DLL finder), **Audit** (brute-force Deep scan, `[SYSTEM]` shield, `.reg` backups) & **Tasks** (author, triggers, signatures, TaskCache & XML) |
 
 ---
 
@@ -72,7 +72,7 @@ Typical ranges on a standard Windows 10/11 installation (**actual gains depend o
 ## Installation & Quick Start
 
 - **Requirements**: Windows 10/11 (64-bit) and **Python 3.10+** in `PATH` (zero external `pip` packages). Requires **Administrator (UAC)** because Windows mandates it to manage services, `HKLM` Registry, Firewall, and ETW.
-- **Direct download**: grab **`Nesasio-v2.2.0.zip`** from [**Releases (v2.2.0)**](https://github.com/Carloscruzvalencia/Nesasio/releases/latest), verify `SHA256SUMS.txt`, extract, and double-click **`Nesasio.bat`**.
+- **Direct download**: grab **`Nesasio-v2.3.0.zip`** from [**Releases (v2.3.0)**](https://github.com/Carloscruzvalencia/Nesasio/releases/latest), verify `SHA256SUMS.txt`, extract, and double-click **`Nesasio.bat`**.
 
 ```cmd
 :: Silent launch (no console window)
@@ -88,7 +88,7 @@ python -B app\auditor_gui.py
 
 ## Changelog
 
-See the full release history in **[CHANGELOG.md](CHANGELOG.md)** (`v1.0.0` → `v2.2.0`).
+See the full release history in **[CHANGELOG.md](CHANGELOG.md)** (`v1.0.0` → `v2.3.0`).
 
 ---
 

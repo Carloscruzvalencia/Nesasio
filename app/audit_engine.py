@@ -2,6 +2,7 @@ import os
 import re
 import time
 
+from brute_discovery import run_brute_force_sweep
 from catalogs import CORE_WINDOWS_SERVICES, get_item_impact, get_service_category
 from discovery_store import format_discovery_age
 from shield_rules import evaluate_shield
@@ -254,7 +255,7 @@ def svc_pattern(it):
 
 
 def build_disable_cmd(it):
-    if is_item_shielded(it):
+    if is_item_shielded(it) or it.kind == "asep":
         return None
     if it.kind in SVC_KINDS:
         pat, tpl = svc_pattern(it), it.nombre.replace("'", "''")
@@ -311,7 +312,7 @@ def build_disable_cmd(it):
 
 
 def build_enable_cmd(it):
-    if is_item_shielded(it):
+    if is_item_shielded(it) or it.kind == "asep":
         return None
     if it.kind in SVC_KINDS:
         ps = (
@@ -337,7 +338,7 @@ def build_enable_cmd(it):
 
 
 def build_stop_cmd(it):
-    if is_item_shielded(it):
+    if is_item_shielded(it) or it.kind == "asep":
         return None
     if it.kind in SVC_KINDS:
         return (
@@ -352,7 +353,7 @@ def build_stop_cmd(it):
 
 
 def build_delete_cmd(it):
-    if is_item_shielded(it):
+    if is_item_shielded(it) or it.kind == "asep":
         return None
     if it.kind in SVC_KINDS:
         return (
@@ -434,6 +435,9 @@ def eval_item(it, svcs, procs, cached_tasks, all_tasks_lower):
             return False, False, "Deshabilitada", "Sin tareas activas"
         any_run = any(x.startswith("RUN:") for x in issues)
         return any_run, not any_run, "ACTIVO (Tarea)" if any_run else "RE-HABILITADA", ", ".join(x[4:] for x in issues[:3])
+    if it.kind == "asep":
+        is_warn = "⚠" in it.categoria or "oculto" in it.categoria.lower()
+        return False, is_warn, ("Oculto / Revisar" if is_warn else "Persistente (Solo lectura)"), it.detalle or it.extra_path or ""
     val = read_reg_dword(it.extra_path, it.nombre)
     if val is not None and val == it.expected_dword:
         return False, False, "Bloqueada", f"Valor={val}"
@@ -441,7 +445,7 @@ def eval_item(it, svcs, procs, cached_tasks, all_tasks_lower):
 
 
 def neutralize_item(it, svcs):
-    if is_item_shielded(it):
+    if is_item_shielded(it) or it.kind == "asep":
         return False
     did_act = False
     if it.kind in ("sys", "wild", "usr"):
@@ -464,7 +468,7 @@ def neutralize_item(it, svcs):
 
 
 def force_stop_item(it, svcs, procs):
-    if is_item_shielded(it):
+    if is_item_shielded(it) or it.kind == "asep":
         return False
     did_act = False
     if it.kind == "proc":
@@ -554,3 +558,145 @@ def discover_and_persist_items(items, lock, discovery_store, svcs, all_tasks):
     else:
         discovery_store.flush(force=bool(added_svcs or added_tasks))
     return added_svcs, added_tasks
+
+
+def discover_brute_force(items, lock, discovery_store, svcs, all_tasks, include_wmi=True, sweep_result=None):
+    """Descubrimiento exhaustivo de fuerza bruta (solo lectura):
+    - Todos los servicios/drivers del Registro vs SCM (detecta detenidos y ocultos de SCM).
+    - TaskCache\\Tree + System32\\Tasks vs schtasks (detecta tareas ocultas sin SD / Tarrask).
+    - Autoruns ASEP: Run/RunOnce/RunOnceEx/Policies (x64+WOW64), Startup, IFEO, AppInit_DLLs,
+      Winlogon, BootExecute, LSA Packages y suscripciones permanentes WMI.
+
+    Devuelve dict con conteos: {svcs, hidden_svcs, tasks, hidden_tasks, aseps}.
+    """
+    added_svcs, added_tasks = discover_and_persist_items(items, lock, discovery_store, svcs, all_tasks)
+    sweep = sweep_result if sweep_result is not None else run_brute_force_sweep(include_wmi=include_wmi)
+    reg_svcs = sweep.get("reg_services", {})
+    taskcache = sweep.get("taskcache", {})
+    task_files = sweep.get("task_files", set())
+    aseps = sweep.get("aseps", [])
+
+    counts = {"svcs": added_svcs, "hidden_svcs": 0, "tasks": added_tasks, "hidden_tasks": 0, "aseps": 0}
+    now_ts = time.time()
+    scm_lower = {k.lower() for k in svcs.keys()}
+    sch_lower = {k.lower() for k in all_tasks.keys()}
+
+    with lock:
+        existing_keys = {it.key.lower() for it in items}
+        existing_names = {it.nombre.lower() for it in items if it.kind in SVC_KINDS}
+        usr_prefixes = [it.nombre.lower() for it in items if it.kind == "usr"]
+        wild_needles = [it.nombre.strip("*").lower() for it in items if it.kind in ("wild", "man") and "*" in it.nombre]
+
+        # 1. Servicios / drivers en Registro (detenidos, manuales, deshabilitados u ocultos de SCM)
+        for low, meta in sorted(reg_svcs.items()):
+            if low in existing_names or any(low.startswith(p) for p in usr_prefixes) or any(w in low for w in wild_needles):
+                continue
+            real_name = meta["name"]
+            key = f"sys:{real_name}"
+            if key.lower() in existing_keys:
+                continue
+            svc_t = meta.get("type")
+            is_user_tpl = isinstance(svc_t, int) and (svc_t & 0x40) != 0 and (svc_t & 0x80) == 0
+            is_hidden_scm = (low not in scm_lower) and not is_user_tpl
+            if is_hidden_scm:
+                cat = "⚠ Servicio oculto (SCM)"
+            elif is_user_tpl and low not in scm_lower:
+                cat = "Plantilla per-user (Registro)"
+            else:
+                cat = "Detectado en Registro (PC)"
+            it = AuditItem(key, real_name, cat, "sys", expected_dword=meta["start"] if isinstance(meta["start"], int) else 4)
+            it.meta_loaded = True
+            info = refresh_item_shield(
+                it,
+                svc_type=meta.get("type"),
+                svc_start=meta.get("start"),
+                image_path=meta.get("image_path") or "",
+                display_name=meta.get("display_name") or "",
+            )
+            if info and not is_hidden_scm:
+                it.categoria = info.get("category") or "Driver / Sistema [SYSTEM]"
+                it.expected_dword = meta["start"] if isinstance(meta["start"], int) else 0
+            if is_hidden_scm:
+                it.detalle = f"Presente en Registro pero ausente en SCM · {meta.get('image_path') or ''}".strip()
+                it.is_re_enabled = True
+                counts["hidden_svcs"] += 1
+            else:
+                it.detalle = meta.get("image_path") or ""
+                counts["svcs"] += 1
+            entry, _ = discovery_store.record(key, real_name, "sys", it.categoria, discovered_auto=True, now_ts=now_ts)
+            if entry:
+                it.first_seen_ts, it.descubierto = entry["first_seen_ts"], format_discovery_age(entry, now_ts)
+            items.append(it)
+            existing_keys.add(key.lower())
+            existing_names.add(low)
+
+        # 2. TaskCache\Tree vs schtasks (detecta tareas ocultas con valor SD borrado / técnica Tarrask)
+        for low_tp, tmeta in sorted(taskcache.items()):
+            full_name = tmeta["path"]
+            if "nesasioautostart" in low_tp or f"task:{low_tp}" in existing_keys:
+                continue
+            missing_sd = bool(tmeta.get("missing_sd"))
+            not_in_sch = low_tp not in sch_lower
+            if not missing_sd and not not_in_sch:
+                continue
+            key = f"asep:taskcache:{full_name}"
+            if key.lower() in existing_keys:
+                continue
+            it = AuditItem(key, full_name, "⚠ Tarea oculta (sin SD)" if missing_sd else "⚠ Tarea oculta (TaskCache)", "asep")
+            it.detalle = f"TaskCache ID={tmeta.get('id', '?')} · {'SD ausente (técnica Tarrask)' if missing_sd else 'Ausente en schtasks'}"
+            it.impacto = "Tarea presente en Registro TaskCache pero oculta a schtasks.exe (solo lectura para auditoría)."
+            it.is_re_enabled = True
+            entry, _ = discovery_store.record(key, full_name, "asep", it.categoria, discovered_auto=True, now_ts=now_ts)
+            if entry:
+                it.first_seen_ts, it.descubierto = entry["first_seen_ts"], format_discovery_age(entry, now_ts)
+            items.append(it)
+            existing_keys.add(key.lower())
+            counts["hidden_tasks"] += 1
+
+        # 3. Archivos XML huérfanos en C:\Windows\System32\Tasks
+        for xml_path in sorted(task_files, key=str.lower):
+            low_xp = xml_path.lower()
+            if "nesasioautostart" in low_xp or low_xp in sch_lower or f"task:{low_xp}" in existing_keys or f"asep:taskcache:{low_xp}" in existing_keys:
+                continue
+            key = f"asep:taskxml:{xml_path}"
+            if key.lower() in existing_keys:
+                continue
+            it = AuditItem(key, xml_path, "⚠ Tarea XML (System32)", "asep")
+            it.detalle = f"Archivo XML presente en System32\\Tasks pero no listado por schtasks"
+            it.impacto = "Archivo de tarea programada huérfano o no visible vía API estándar (solo lectura)."
+            it.is_re_enabled = True
+            entry, _ = discovery_store.record(key, xml_path, "asep", it.categoria, discovered_auto=True, now_ts=now_ts)
+            if entry:
+                it.first_seen_ts, it.descubierto = entry["first_seen_ts"], format_discovery_age(entry, now_ts)
+            items.append(it)
+            existing_keys.add(key.lower())
+            counts["hidden_tasks"] += 1
+
+        # 4. Persistencia Autoruns (Run/RunOnce/Startup/IFEO/AppInit/Winlogon/BootExecute/LSA/WMI)
+        for row in aseps:
+            key = row["key"]
+            if key.lower() in existing_keys:
+                continue
+            it = AuditItem(key, row["nombre"], row["categoria"], row["kind"], extra_path=row.get("extra_path"))
+            it.detalle = row.get("detail") or ""
+            it.estado = "Persistente (Solo lectura)" if row["kind"] == "asep" else "Registrado (Autorun)"
+            if row.get("shield_critical"):
+                it.shield_info = {
+                    "shielded": True,
+                    "badge": "SYSTEM",
+                    "category": row["categoria"],
+                    "reason": "Entrada crítica de arranque o autenticación de Windows. Visible para auditoría total, bloqueada para evitar daños.",
+                    "triggers": [row.get("extra_path") or row["categoria"]],
+                }
+                it.impacto = f"[SYSTEM BLINDADO] {it.shield_info['reason']}"
+            else:
+                it.impacto = f"Punto de persistencia detectado en {row.get('extra_path') or row['categoria']}."
+            entry, _ = discovery_store.record(key, row["nombre"], row["kind"], row["categoria"], discovered_auto=True, now_ts=now_ts)
+            if entry:
+                it.first_seen_ts, it.descubierto = entry["first_seen_ts"], format_discovery_age(entry, now_ts)
+            items.append(it)
+            existing_keys.add(key.lower())
+            counts["aseps"] += 1
+
+    discovery_store.flush(force=any(counts.values()))
+    return counts

@@ -16,6 +16,7 @@ from audit_engine import (
     build_enable_cmd,
     build_stop_cmd,
     discover_and_persist_items,
+    discover_brute_force,
     eval_item,
     force_stop_item,
     is_item_shielded,
@@ -68,6 +69,7 @@ from panels import (
     show_terms_gate,
 )
 from performance_panel import build_performance_tab
+from tasks_panel import build_tasks_tab
 from win_api import (
     format_hms,
     get_all_processes,
@@ -91,9 +93,10 @@ from win_api import (
 _LOG = logging.getLogger("nesasio")
 
 FILTER_OPTIONS = [
-    "Todos", "Blindados [SYSTEM]", "Con inicios (> 0)", "Activos ahora", "Todos los Servicios",
+    "Todos", "Blindados [SYSTEM]", "Persistencia / Ocultos (ASEP)", "Solo ocultos / anomalías",
+    "Con inicios (> 0)", "Activos ahora", "Todos los Servicios",
     "Nuevos (últimas 24h)", "Nuevos (últimos 7 días)",
-    "Detectado activo (PC)", "Tareas descubiertas (PC)",
+    "Detectado activo (PC)", "Detectado en Registro (PC)", "Tareas descubiertas (PC)",
     "Telemetría y Diagnóstico", "Red y Acceso Remoto", "Xbox, Gaming y Store",
     "Hardware, Audio y Sensores", "Telefonía, GPS y Módem", "Nube y Cuenta de Usuario",
     "Actualizadores y Terceros", "Empresa y Dominio", "Hyper-V (VM)",
@@ -195,7 +198,7 @@ class AuditorApp:
         self._log_text = None
         self._batch_buttons = ()
 
-        root.title("Nesasio v2.2.0")
+        root.title("Nesasio v2.3.0")
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         win_w = min(1240, max(980, sw - 48))
         win_h = min(740, max(580, sh - 80))
@@ -268,6 +271,7 @@ class AuditorApp:
         for tid, title in [
             ("perf", tr("Rendimiento", "Performance")),
             ("audit", tr("Auditoría", "Audit")),
+            ("tasks", tr("Tareas", "Tasks")),
         ]:
             box = tk.Frame(nav, bg=SURFACE)
             box.pack(side="left", padx=(0, 4))
@@ -282,13 +286,15 @@ class AuditorApp:
         self.status_bar = GlobalStatusBar(self.root, on_open_log=self._open_activity_log)
         body = tk.Frame(self.root, bg=BG)
         body.pack(fill="both", expand=True)
-        self._tab_frames = {tid: tk.Frame(body, bg=BG) for tid in ("perf", "audit")}
+        self._tab_frames = {tid: tk.Frame(body, bg=BG) for tid in ("perf", "audit", "tasks")}
         self._build_audit_tab(self._tab_frames["audit"])
         self._perf_shutdown = build_performance_tab(
             self._tab_frames["perf"], self.root, self.base_dir, self.status_bar,
             lambda: self._active_tab == "perf" and self.root.state() != "withdrawn",
             on_exit=self._force_exit,
         )
+        self._tasks_scan = build_tasks_tab(self._tab_frames["tasks"], self.root, self.base_dir, self.status_bar, self._append_log)
+        self._tasks_loaded = False
         self._switch_tab("perf")
 
     def _switch_tab(self, tid):  # validator-ignore: F4-AI-SLOP
@@ -305,8 +311,12 @@ class AuditorApp:
         idle_msgs = {
             "audit": tr("Auditando servicios cada 1s", "Auditing services every 1s"),
             "perf": tr("Rendimiento en vivo (Red TCP · Disco E/S · Handles · CPU · GPU · RAM)", "Live performance (TCP Net · Disk I/O · Handles · CPU · GPU · RAM)"),
+            "tasks": tr("Tareas programadas (metadatos, firmas, triggers y TaskCache)", "Scheduled tasks (metadata, signatures, triggers & TaskCache)"),
         }
         self.status_bar.set_idle(idle_msgs[tid])
+        if tid == "tasks" and not self._tasks_loaded:
+            self._tasks_loaded = True
+            self._tasks_scan()
 
     def _build_audit_toolbar(self, tab):  # validator-ignore: F4-AI-SLOP
         tb = tk.Frame(tab, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=10, pady=7)
@@ -327,7 +337,7 @@ class AuditorApp:
 
         self.btn_guardian = _btn(tb, tr("Guardián: OFF", "Guardian: OFF"), self._toggle_guardian, "neutral", 8, 4, 9, tip=tr("Si un servicio o proceso bloqueado vuelve a arrancar, lo detiene y deshabilita automáticamente.", "Automatically stops and disables blocked services/processes if they restart."))
         self.btn_guardian.pack(side="left", padx=(0, 4))
-        _btn(tb, tr("Detectar activos", "Detect active"), self._discover_running_services, "neutral", 8, 4, 9, tip=tr("Escanea servicios, drivers y tareas programadas activas y los añade a la lista.", "Scans active services, drivers, and scheduled tasks and adds them to the list.")).pack(side="left", padx=(0, 4))
+        _btn(tb, tr("Escaneo total", "Deep scan"), self._discover_running_services, "neutral", 8, 4, 9, tip=tr("Búsqueda de fuerza bruta: servicios en SCM y Registro (detecta detenidos y ocultos), TaskCache/SD (Tarrask), Run/RunOnce, Startup, IFEO, AppInit, Winlogon, BootExecute, LSA y WMI.", "Brute-force scan: SCM & Registry services (stopped/hidden), TaskCache/SD (Tarrask), Run/RunOnce, Startup, IFEO, AppInit, Winlogon, BootExecute, LSA & WMI.")).pack(side="left", padx=(0, 4))
         self.btn_pause = _btn(tb, tr("Pausar", "Pause"), self._toggle_pause, "neutral", 8, 4, 9, tip=tr("Pausa o reanuda el contador de auditoría en vivo.", "Pauses or resumes the live audit timer."))
         self.btn_pause.pack(side="left", padx=(0, 4))
         _btn(tb, tr("Reiniciar a 0", "Reset to 0"), self._limpiar_todo, "neutral", 8, 4, 9, tip=tr("Pone a 0 Inicios y Tiempo activo (no borra archivos).", "Resets Starts and Uptime counters to 0.")).pack(side="left")
@@ -513,30 +523,46 @@ class AuditorApp:
         return added_svcs, added_tasks
 
     def _discover_running_services(self):  # validator-ignore: F4-AI-SLOP
-        self.status_bar.start(tr("Buscando servicios activos y tareas programadas", "Scanning active services and scheduled tasks"))
+        self.status_bar.start(tr("Escaneo de fuerza bruta (Servicios, Registro, TaskCache, Autoruns, WMI)…", "Brute-force scan (Services, Registry, TaskCache, Autoruns, WMI)…"))
 
         def _worker():
             svcs = get_all_services()
             all_tasks = query_all_scheduled_tasks()
             self._all_tasks_cache = all_tasks
             self._all_tasks_lower = {k.lower(): v for k, v in all_tasks.items()}
-            added_svcs, added_tasks = self._auto_discover_and_persist(svcs, all_tasks)
+            counts = discover_brute_force(self.items, self.lock, self.discovery_store, svcs, all_tasks, include_wmi=True)
+            total_new = sum(counts.values())
+            if total_new:
+                self._tree_needs_rebuild = True
+            self._append_log(
+                tr("Escaneo total", "Deep scan"),
+                tr(
+                    f"Resultados: +{counts['svcs']} servicios/drivers, +{counts['hidden_svcs']} ocultos SCM, "
+                    f"+{counts['tasks']} tareas, +{counts['hidden_tasks']} tareas ocultas, +{counts['aseps']} persistencia ASEP.",
+                    f"Results: +{counts['svcs']} services/drivers, +{counts['hidden_svcs']} hidden SCM, "
+                    f"+{counts['tasks']} tasks, +{counts['hidden_tasks']} hidden tasks, +{counts['aseps']} ASEP persistence.",
+                ),
+            )
 
             def _ui():
                 if self.is_closing:
                     return
-                if added_svcs > 0:
-                    self.filter_var.set(filter_label("Detectado activo (PC)"))
-                elif added_tasks > 0:
+                if counts["hidden_svcs"] or counts["hidden_tasks"]:
+                    self.filter_var.set(filter_label("Solo ocultos / anomalías"))
+                elif counts["aseps"]:
+                    self.filter_var.set(filter_label("Persistencia / Ocultos (ASEP)"))
+                elif counts["svcs"]:
+                    self.filter_var.set(filter_label("Detectado en Registro (PC)"))
+                elif counts["tasks"]:
                     self.filter_var.set(filter_label("Tareas descubiertas (PC)"))
                 self._force_scan_now()
                 msg = (
                     tr(
-                        f"Detección lista · +{added_svcs} servicio(s) y +{added_tasks} tarea(s)",
-                        f"Discovery complete · +{added_svcs} service(s) and +{added_tasks} task(s)",
+                        f"Escaneo total · +{counts['svcs']} svc · +{counts['hidden_svcs']} ocultos · +{counts['tasks'] + counts['hidden_tasks']} tareas · +{counts['aseps']} ASEP",
+                        f"Deep scan · +{counts['svcs']} svc · +{counts['hidden_svcs']} hidden · +{counts['tasks'] + counts['hidden_tasks']} tasks · +{counts['aseps']} ASEP",
                     )
-                    if (added_svcs + added_tasks)
-                    else tr("Sin servicios ni tareas nuevas fuera del historial", "No new services or tasks beyond history")
+                    if total_new
+                    else tr("Escaneo total listo · Sin elementos nuevos fuera del historial", "Deep scan complete · Nothing new beyond history")
                 )
                 self.status_bar.finish(True, msg)
 
@@ -546,13 +572,17 @@ class AuditorApp:
 
     def _matches(self, it):  # validator-ignore: F4-AI-SLOP
         q = "" if self._search_placeholder else self.search_var.get().strip().lower()
-        if q and q not in f"{it.nombre} {it.categoria} {it.estado} {it.descubierto} {it.impacto}".lower():
+        if q and q not in f"{it.nombre} {it.categoria} {it.estado} {it.descubierto} {it.impacto} {it.detalle}".lower():
             return False
         flt = filter_key_from_label(self.filter_var.get())
         if flt == "Todos":
             return True
         if flt == "Blindados [SYSTEM]":
             return is_item_shielded(it)
+        if flt == "Persistencia / Ocultos (ASEP)":
+            return it.kind in ("asep", "reg") or "⚠" in it.categoria or "oculto" in it.categoria.lower()
+        if flt == "Solo ocultos / anomalías":
+            return "⚠" in it.categoria or "oculto" in it.categoria.lower()
         if flt == "Con inicios (> 0)":
             return it.inicios > 0
         if flt == "Activos ahora":

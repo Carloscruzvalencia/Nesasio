@@ -49,7 +49,7 @@ Rangos orientativos en Windows 10/11 estándar (**dependiendo de tu hardware y p
 | **RAM libre / CPU en reposo** | **+0,8 GB a +2,5 GB** de RAM libre · CPU en reposo de 3–8 % con picos a **0–1 % estable** |
 | **Identificadores (Handles)** | **−25 % a −45 %** menos carga de identificadores en el kernel |
 | **Diagnóstico de cambios recientes** | Detección inmediata (**24 h / 7 días**) de cualquier servicio o tarea nueva registrada tras instalar un programa |
-| **Arranque y carga en segundo plano** | Enfoque láser en **2 pestañas**: **Rendimiento** (ETW, Disco E/S, Inspector, DLLs) y **Auditoría** (servicios/tareas con escudo `[SYSTEM]`, backups `.reg` y trazabilidad local) |
+| **Arranque y carga en segundo plano** | Enfoque láser en **3 pestañas**: **Rendimiento** (ETW, Disco E/S, Inspector, DLLs), **Auditoría** (Escaneo total de fuerza bruta, escudo `[SYSTEM]`, backups `.reg`) y **Tareas** (autor, triggers, firma, TaskCache y XML) |
 
 ---
 
@@ -72,7 +72,7 @@ Rangos orientativos en Windows 10/11 estándar (**dependiendo de tu hardware y p
 ## Instalación y Uso Rápido
 
 - **Requisitos**: Windows 10/11 (64 bits) y **Python 3.10+** en el `PATH` (cero paquetes `pip` externos). Requiere **Administrador (UAC)** porque Windows lo exige para gestionar servicios, Registro `HKLM`, Firewall y ETW.
-- **Descarga directa**: baja **`Nesasio-v2.2.0.zip`** desde [**Releases (v2.2.0)**](https://github.com/Carloscruzvalencia/Nesasio/releases/latest), verifica `SHA256SUMS.txt`, descomprime y haz doble clic en **`Nesasio.bat`**.
+- **Descarga directa**: baja **`Nesasio-v2.3.0.zip`** desde [**Releases (v2.3.0)**](https://github.com/Carloscruzvalencia/Nesasio/releases/latest), verifica `SHA256SUMS.txt`, descomprime y haz doble clic en **`Nesasio.bat`**.
 
 ```cmd
 :: Lanzamiento silencioso (sin consola)
@@ -88,7 +88,7 @@ python -B app\auditor_gui.py
 
 ## Historial de Cambios (Changelog)
 
-Consulta la lista completa de mejoras y versiones en **[CHANGELOG.md](CHANGELOG.md)** (`v1.0.0` → `v2.2.0`).
+Consulta la lista completa de mejoras y versiones en **[CHANGELOG.md](CHANGELOG.md)** (`v1.0.0` → `v2.3.0`).
 
 ---
 
