@@ -24,7 +24,8 @@
 
 > [!CAUTION]
 > **PELIGRO: ESTA APP PUEDE DAÑAR E INHABILITAR TU DISPOSITIVO. ÚSALA BAJO TU PROPIO RIESGO.**
-> Nesasio modifica servicios, Registro, tareas programadas, Firewall, controladores y procesos de Windows. Un uso indebido puede **dañar el kernel, corromper la cadena de arranque, dejar el sistema operativo inutilizable o provocar pérdida de datos**. **Haz una copia de seguridad completa y crea un punto de restauración antes de tocar nada.**
+> **Exclusivamente para mayores de 18 años, usuarios avanzados o administradores de sistemas.**
+> Nesasio modifica configuraciones críticas de Windows con privilegios de Administrador y `SYSTEM` (servicios, Registro, tareas programadas, Firewall, políticas de seguridad/HVCI y archivos). Un uso indebido puede provocar **fallos graves de arranque, dejar el sistema operativo inutilizable, provocar pérdida de datos o anular la garantía del fabricante**. **Haz una copia de seguridad completa y crea un punto de restauración antes de tocar nada.**
 
 ---
 
@@ -70,8 +71,8 @@ Rangos orientativos en Windows 10/11 estándar (**dependiendo de tu hardware y p
 
 ## Instalación y Uso Rápido
 
-- **Requisitos**: Windows 10/11 (64 bits) y **Python 3.10+** en el `PATH` (cero paquetes `pip` externos).
-- **Descarga directa**: baja **`Nesasio-v2.0.0.zip`** desde [**Releases (v2.0.0)**](https://github.com/Carloscruzvalencia/Nesasio/releases/latest), verifica opcionalmente `SHA256SUMS.txt`, descomprime y haz doble clic en **`Nesasio.bat`**.
+- **Requisitos**: Windows 10/11 (64 bits) y **Python 3.10+** en el `PATH` (cero paquetes `pip` externos). Requiere **Administrador (UAC)** porque Windows lo exige para gestionar servicios, Registro `HKLM`, Firewall y ETW.
+- **Descarga directa**: baja **`Nesasio-v2.1.1.zip`** desde [**Releases (v2.1.1)**](https://github.com/Carloscruzvalencia/Nesasio/releases/latest), verifica `SHA256SUMS.txt`, descomprime y haz doble clic en **`Nesasio.bat`**.
 
 ```cmd
 :: Lanzamiento silencioso (sin consola)
@@ -87,13 +88,14 @@ python -B app\auditor_gui.py
 
 ## Historial de Cambios (Changelog)
 
-Consulta la lista completa de mejoras y versiones en **[CHANGELOG.md](CHANGELOG.md)** (`v1.0.0` → `v2.1.0`).
+Consulta la lista completa de mejoras y versiones en **[CHANGELOG.md](CHANGELOG.md)** (`v1.0.0` → `v2.1.1`).
 
 ---
 
 ## Privacidad, Responsabilidad y Licencia
 
-- **Privacidad y Honestidad ([PRIVACY.md](PRIVACY.md))**: ejecución 100 % local, cero telemetría, cero analítica y **cero extracción o uso de datos para entrenar modelos de IA**.
-- **Relevo y EULA ([EULA.md](EULA.md) · [DISCLAIMER.md](DISCLAIMER.md))**: aceptación expresa (*clickwrap*), confirmaciones escritas (`CONFIRMAR`) en acciones destructivas y backups locales automáticos `.reg` en `app/backups/`. Limitación de responsabilidad en la máxima medida permitida por la ley aplicable (sin excluir dolo, negligencia grave ni derechos irrenunciables del consumidor). Crea siempre una copia de seguridad y un punto de restauración antes de aplicar cambios.
+- **Recuperación externa ([RECOVERY.md](RECOVERY.md))**: pasos para revertir cambios desde WinRE / Modo Seguro sin abrir Nesasio. No se promete reversión «en 1 clic».
+- **Privacidad y Honestidad ([PRIVACY.md](PRIVACY.md))**: ejecución 100 % local, cero telemetría, cero analítica, cero *crash reports* automáticos y **cero extracción o uso de datos para entrenar modelos de IA**.
+- **Relevo y EULA ([EULA.md](EULA.md) · [DISCLAIMER.md](DISCLAIMER.md))**: aceptación expresa (*clickwrap* +18), confirmaciones escritas (`CONFIRMAR`), backups locales `.reg`, trazabilidad local (`audit_trail.jsonl`) y bloqueo estricto fuera de Windows 10/11 x64. Software libre no comercial (MIT) con limitación de responsabilidad conforme a la ley aplicable (sin excluir dolo, negligencia grave ni derechos irrenunciables). Verificación oficial vía `SHA256SUMS.txt`.
 - **Seguridad ([SECURITY.md](SECURITY.md))**: reporte privado habilitado en GitHub y contacto directo en [a2carcruzinfo@gmail.com](mailto:a2carcruzinfo@gmail.com).
 - **Licencia**: software libre bajo **Licencia MIT** ([LICENSE](LICENSE)).

@@ -2,13 +2,19 @@ import datetime
 import json
 import logging
 import os
+import platform
 import re
 import shutil
 import subprocess
+import sys
 import tkinter as tk
 from tkinter import ttk
 
 from i18n import get_lang, tr
+
+APP_VERSION = "2.1.1"
+_AUDIT_BASE_DIR = None
+_AUDIT_MAX_BYTES = 2 * 1024 * 1024  # 2 MB max before rotating to .1
 
 _LOG = logging.getLogger("nesasio")
 
@@ -34,6 +40,116 @@ _ALLOWED_REG_ROOTS = (
     "HKEY_LOCAL_MACHINE\\SOFTWARE\\",
     "HKEY_CURRENT_USER\\SOFTWARE\\",
 )
+
+
+def check_os_compatibility(os_name=None, win_ver=None, machine=None, py_ver=None):
+    """Control estricto de compatibilidad por entorno (bloquea SO/arquitectura/Python no soportados).
+
+    Soporta únicamente Windows 10/11 (64 bits, major >= 10) y Python >= 3.10.
+    Devuelve (ok: bool, reason_es: str, reason_en: str).
+    """
+    eff_os = os_name if os_name is not None else os.name
+    eff_machine = str(machine if machine is not None else platform.machine()).lower()
+    eff_py = py_ver if py_ver is not None else sys.version_info[:2]
+
+    if tuple(eff_py) < (3, 10):
+        return (
+            False,
+            f"Python {eff_py[0]}.{eff_py[1]} no está soportado. Se requiere Python 3.10 o superior.",
+            f"Python {eff_py[0]}.{eff_py[1]} is unsupported. Python 3.10 or newer is required.",
+        )
+
+    if eff_os != "nt":
+        return (
+            False,
+            f"Sistema operativo no compatible ({eff_os}). Nesasio solo soporta Windows 10/11 de 64 bits.",
+            f"Unsupported operating system ({eff_os}). Nesasio supports 64-bit Windows 10/11 only.",
+        )
+
+    if win_ver is None:
+        try:
+            wv = sys.getwindowsversion()
+            eff_wv = (wv.major, wv.minor, wv.build)
+        except AttributeError:
+            eff_wv = (0, 0, 0)
+    else:
+        eff_wv = tuple(win_ver)
+
+    if eff_wv[0] < 10 or (len(eff_wv) >= 3 and eff_wv[2] < 10240):
+        return (
+            False,
+            f"Versión de Windows no soportada ({eff_wv[0]}.{eff_wv[1]}.{eff_wv[2] if len(eff_wv) > 2 else 0}). Se requiere Windows 10 (build 10240+) o Windows 11.",
+            f"Unsupported Windows version ({eff_wv[0]}.{eff_wv[1]}.{eff_wv[2] if len(eff_wv) > 2 else 0}). Windows 10 (build 10240+) or Windows 11 is required.",
+        )
+
+    if eff_machine not in ("amd64", "x86_64", "arm64"):
+        return (
+            False,
+            f"Arquitectura no soportada ({eff_machine}). Nesasio requiere Windows de 64 bits.",
+            f"Unsupported architecture ({eff_machine}). Nesasio requires 64-bit Windows.",
+        )
+
+    return True, "", ""
+
+
+def set_audit_base_dir(base_dir):
+    """Fija el directorio base para el registro local de trazabilidad (logs/audit_trail.jsonl)."""
+    global _AUDIT_BASE_DIR
+    _AUDIT_BASE_DIR = base_dir
+
+
+def get_audit_log_path(base_dir=None):
+    target = base_dir or _AUDIT_BASE_DIR
+    if not target:
+        return ""
+    return os.path.join(target, "logs", "audit_trail.jsonl")
+
+
+def _os_version_string():
+    try:
+        if os.name == "nt":
+            wv = sys.getwindowsversion()
+            return f"Windows {wv.major}.{wv.minor}.{wv.build} ({platform.machine()})"
+        return platform.platform()
+    except Exception:
+        return platform.system()
+
+
+def record_audit_event(event, target="", detail="", outcome="ok", backup_dir="", base_dir=None):
+    """Registra un evento crítico en un log local append-only (JSONL) para trazabilidad técnica.
+
+    100% local: nunca se envía fuera del equipo. Incluye fecha/hora, versión de la app,
+    versión del SO/Python, acción, confirmación y ruta de respaldo si aplica.
+    """
+    log_path = get_audit_log_path(base_dir)
+    if not log_path:
+        return ""
+    try:
+        os.makedirs(os.path.dirname(log_path), exist_ok=True)
+        if os.path.isfile(log_path) and os.path.getsize(log_path) >= _AUDIT_MAX_BYTES:
+            rotated = log_path + ".1"
+            if os.path.exists(rotated):
+                os.remove(rotated)
+            os.replace(log_path, rotated)
+        now_local = datetime.datetime.now().astimezone()
+        entry = {
+            "ts_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+            "ts_local": now_local.isoformat(timespec="seconds"),
+            "app_version": APP_VERSION,
+            "os_version": _os_version_string(),
+            "python_version": platform.python_version(),
+            "event": str(event),
+            "target": str(target)[:240],
+            "detail": str(detail)[:400],
+            "outcome": str(outcome)[:40],
+            "backup_dir": str(backup_dir)[:260],
+        }
+        with open(log_path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        return log_path
+    except OSError as exc:
+        _LOG.debug("Audit trail write failed: %s", exc)
+        return ""
 
 
 def confirmation_keyword():
@@ -156,6 +272,14 @@ def create_system_backup(base_dir, action_tag, service_names=None, reg_keys=None
     except OSError as exc:
         _LOG.debug("Backup manifest write failed: %s", exc)
 
+    record_audit_event(
+        "backup_created",
+        target=action_tag,
+        detail=f"exported={len(exported)} failed={len(failed)}",
+        outcome="ok" if (len(exported) > 0 or not targets) else "partial_or_failed",
+        backup_dir=backup_dir,
+        base_dir=base_dir,
+    )
     return {
         "ok": len(exported) > 0 or not targets,
         "backup_dir": backup_dir,
@@ -388,4 +512,11 @@ def confirm_typed_action(
     ent.focus_set()
     win.grab_set()
     win.wait_window()
+    record_audit_event(
+        "typed_confirm_accepted" if result[0] else "typed_confirm_cancelled",
+        target=title,
+        detail=summary,
+        outcome="confirmed" if result[0] else "cancelled",
+        backup_dir=backup_note,
+    )
     return result[0]

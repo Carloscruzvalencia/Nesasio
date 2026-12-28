@@ -32,4 +32,4 @@ jobs:
         env:
           NESASIO_NO_ELEVATE: "1"
         run: |
-          python -B tests/test_discovery_and_share.py
+          python -B -m unittest discover -s tests -v

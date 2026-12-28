@@ -28,8 +28,23 @@ from panels import (
     make_btn,
     make_scrollable,
 )
-from safety_guard import confirm_typed_action
+from safety_guard import (
+    build_backup_ps_snippet,
+    confirm_typed_action,
+    create_system_backup,
+    record_audit_event,
+)
 from win_api import is_admin, query_installed_appx, run_ps_elevated
+
+_TWEAK_BACKUP_KEYS = {
+    "core_isolation": ["HKLM\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity"],
+    "fast_startup": ["HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power"],
+    "hags": ["HKLM\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers"],
+    "detailed_bsod": ["HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl"],
+    "block_searchhost": ["HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search"],
+    "remove_edge": ["HKLM\\SOFTWARE\\Policies\\Microsoft\\EdgeUpdate"],
+    "remove_onedrive": ["HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive"],
+}
 
 _REAPPLY_TASK = "NesasioPostUpdateReapply"
 _CAUTION_IDS = {"remove_edge", "core_isolation", "remove_onedrive", "block_searchhost"}
@@ -66,6 +81,14 @@ def _populate_tweak_rows(inner, root, guardian, run_cmd):
         act_wrap.grid(row=idx, column=4, sticky="nsew")
 
         def _apply(t_id=tid, t_name=name, c=cmd_apply):
+            bkp_keys = _TWEAK_BACKUP_KEYS.get(t_id, [])
+            bkp_note = ""
+            if bkp_keys:
+                bkp = create_system_backup(os.path.dirname(os.path.abspath(__file__)), f"tweak_{t_id}", reg_keys=bkp_keys)
+                bkp_note = tr(f"Backup .reg previo en: {bkp['backup_dir']}", f"Pre-change .reg backup at: {bkp['backup_dir']}")
+                bkp_ps = build_backup_ps_snippet(bkp["backup_dir"], reg_keys=bkp_keys)
+                if bkp_ps:
+                    c = bkp_ps + "\n" + c
             if t_id in _CAUTION_IDS and not confirm_typed_action(
                 root,
                 tr(f"Confirmar tweak avanzado — {t_name}", f"Confirm advanced tweak — {t_name}"),
@@ -76,16 +99,17 @@ def _populate_tweak_rows(inner, root, guardian, run_cmd):
                     "This change modifies or removes Windows components. It may be difficult to revert "
                     "and may require a reboot or a System Restore Point.",
                 ),
+                backup_note=bkp_note,
             ):
                 return
-            run_cmd(t_name, c, visible=(t_id in _UNWATCHED_IDS), on_after=lambda: guardian["on"] and guardian["watched"].add(t_id), needs_reboot=(t_id in REBOOT_TWEAKS))
+            run_cmd(t_name, c, visible=(t_id in _UNWATCHED_IDS), on_after=lambda: (guardian["on"] and guardian["watched"].add(t_id), record_audit_event("tweak_applied", target=t_id, detail=t_name, outcome="ok")), needs_reboot=(t_id in REBOOT_TWEAKS))
 
         def _revert(t_id=tid, t_name=name, c=cmd_revert):
             guardian["watched"].discard(t_id)
-            run_cmd(f"Revertir {t_name}", c, needs_reboot=(t_id in REBOOT_TWEAKS))
+            run_cmd(tr(f"Revertir {t_name}", f"Revert {t_name}"), c, on_after=lambda: record_audit_event("tweak_reverted", target=t_id, detail=t_name, outcome="ok"), needs_reboot=(t_id in REBOOT_TWEAKS))
 
-        make_btn(act_wrap, "Revertir", _revert, "neutral", 8, 2, 8).pack(side="right", padx=(4, 0))
-        make_btn(act_wrap, "Aplicar", _apply, "neutral", 8, 2, 8).pack(side="right")
+        make_btn(act_wrap, tr("Revertir", "Revert"), _revert, "neutral", 8, 2, 8).pack(side="right", padx=(4, 0))
+        make_btn(act_wrap, tr("Aplicar", "Apply"), _apply, "neutral", 8, 2, 8).pack(side="right")
     return status_lbls, check_vars
 
 
@@ -353,7 +377,7 @@ def _build_appx_subtab(appx_tab, parent, root, base_dir, status_bar):
         elif not messagebox.askyesno(tr("Confirmar", "Confirm"), tr(f"¿Desinstalar {len(chosen)} apps seleccionadas?\n{preview}", f"Uninstall {len(chosen)} selected app(s)?\n{preview}")):
             return
         status_bar.start(f"Desinstalando {len(chosen)} app(s)")
-        run_ps_elevated("\n".join(_build_appx_uninstall_cmds(chosen)), visible=False, cwd=base_dir, on_done=lambda ok, _l: root.after(0, lambda: (status_bar.finish(ok, "Desinstalación completada" if ok else "Cancelado o con errores"), parent.winfo_exists() and scan_installed())), on_progress=lambda ln: root.after(0, lambda: status_bar.update_detail(ln)))
+        run_ps_elevated("\n".join(_build_appx_uninstall_cmds(chosen)), visible=False, cwd=base_dir, on_done=lambda ok, _l: (record_audit_event("appx_uninstalled", target=", ".join(e[0] for e in chosen[:10]), detail=f"count={len(chosen)}", outcome="ok" if ok else "error"), root.after(0, lambda: (status_bar.finish(ok, tr("Desinstalación completada", "Uninstall complete") if ok else tr("Cancelado o con errores", "Cancelled or failed")), parent.winfo_exists() and scan_installed()))), on_progress=lambda ln: root.after(0, lambda: status_bar.update_detail(ln)))
 
     bottom = tk.Frame(appx_tab, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=8)
     bottom.pack(fill="x", padx=12, pady=(0, 8))

@@ -10,6 +10,23 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [
 
 ---
 
+## [2.1.1] — 2026-12-28
+
+### Añadido
+- **Control estricto de compatibilidad** (`check_os_compatibility()` en `app/safety_guard.py`): bloquea el arranque fuera de Windows 10/11 (build 10240+) de 64 bits y Python 3.10+.
+- **Registro local de trazabilidad (`app/logs/audit_trail.jsonl`)** append-only (rotación 2 MB, gitignored): registra aceptación/rechazo *clickwrap*, confirmaciones `CONFIRMAR`/`CONFIRM`, backups `.reg`, bloqueos `[SYSTEM]`, incompatibilidad de entorno, acciones de limpieza/tweaks y resultado real (`action_finished`).
+- **Guía de recuperación externa bilingüe (`RECOVERY.md`)**: pasos para revertir desde WinRE/Modo Seguro sin abrir Nesasio.
+- **Accesos directos en la ventana *Registro***: botones **Abrir backups**, **Abrir audit_trail** y **Restaurar .reg…**.
+- **Blindaje y backup en `optimize_system.ps1`**, validación de variables vacías en `cleaner_panel.py`, `CONFIRMAR` + `.reg` backup en restos (`software_cleaner_panel.py`), envío a **Papelera** para archivos grandes/duplicados y backups `.reg` automáticos antes de tweaks críticos (`tweaks_apps_panel.py`).
+- **Cumplimiento legal UE/España ampliado** (`EULA.md`, `DISCLAIMER.md`, `PRIVACY.md` bilingüe, `README.md`, `README.en.md`, `docs/index.html`): Directiva UE 2024/2853 + CRA UE 2024/2847 (exención OSS no comercial), `+18` y *usuarios avanzados/sysadmins*, garantía del fabricante, política voluntaria de actualizaciones, respeto del fuero del consumidor, cero binarios de terceros y lectura local en memoria de IPs (ETW).
+
+### Cambiado
+- **Redacción técnica exacta**: sustituida la expresión imprecisa *"dañar el kernel"* por la descripción real de los cambios (servicios, Registro `HKLM`, privilegios de Administrador/`SYSTEM`, políticas de seguridad/HVCI, integridad de código y archivos) y sus riesgos reales (pantallas azules, fallos de arranque, pérdida de datos).
+- **CI completo**: `.github/workflows/ci.yml` ahora ejecuta la suite entera (`python -B -m unittest discover -s tests -v`, **34 pruebas**).
+- Completadas traducciones al inglés en `open_net_sac_panel`, `cleaner_panel.py`, `software_cleaner_panel.py` y `tweaks_apps_panel.py`.
+
+---
+
 ## [2.1.0] — 2026-12-28
 
 ### Añadido

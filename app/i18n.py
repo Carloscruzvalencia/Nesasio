@@ -141,7 +141,9 @@ def english_privacy_summary():
         "host identifiers, IP addresses, process lists, configs, logs, or usage metrics.\n"
         "2. **Zero AI training:** No user data is ever extracted, transmitted, or used to train AI/ML models.\n"
         "3. **100% local & auditable:** Plain-text source code (`.py`, `.ps1`, `.bat`), no obfuscation, "
-        "no bundled opaque binaries, and zero external `pip` dependencies.\n"
+        "no bundled opaque binaries, and zero external `pip` dependencies. Local configs, `.reg` backups "
+        "(`app/backups/`), and traceability log (`app/logs/audit_trail.jsonl`) stay exclusively on your PC. "
+        "Live TCP/ETW IPs are read in local memory only and never transmitted.\n"
         "4. **Explicit network connections only:** Outbound requests happen only when you trigger them "
         "(Windows Update, Winget/Chocolatey, manual HTTPS 443 test, or voluntary sanitized GitHub catalog sharing)."
     )

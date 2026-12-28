@@ -8,6 +8,7 @@ import tkinter as tk
 from collections import defaultdict
 from tkinter import filedialog, messagebox, ttk
 
+from i18n import tr
 from panels import (
     BG,
     BORDER,
@@ -20,6 +21,12 @@ from panels import (
     ZEBRA_ALT,
     make_btn,
 )
+from safety_guard import (
+    build_backup_ps_snippet,
+    confirm_typed_action,
+    prepare_backup_dir,
+    record_audit_event,
+)
 from win_api import (
     format_bytes,
     get_installed_win32_programs,
@@ -28,6 +35,26 @@ from win_api import (
 )
 
 _LOG = logging.getLogger("nesasio")
+
+
+def _send_to_recycle_bin(path):
+    """Envía un archivo a la Papelera de reciclaje vía API nativa de Windows (sin dependencias pip)."""
+    if not path or not os.path.exists(path):
+        return False
+    pe = path.replace("'", "''")
+    ps = (
+        "Add-Type -AssemblyName Microsoft.VisualBasic; "
+        f"[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('{pe}', 'OnlyErrorDialogs', 'SendToRecycleBin')"
+    )
+    try:
+        cp = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+            check=False, capture_output=True, text=True, timeout=15,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return cp.returncode == 0 or not os.path.exists(path)
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def _create_dark_tree(parent, cols_spec, selectmode="browse"):
@@ -71,23 +98,44 @@ def _open_leftovers_dialog(root, base_dir, status_bar, prog_name, dirs, regs):
     def wipe_selected():
         sel = tv.selection()
         if not sel:
-            messagebox.showinfo("Sin selección", "Selecciona los restos que deseas eliminar.")
+            messagebox.showinfo(tr("Sin selección", "No selection"), tr("Selecciona los restos que deseas eliminar.", "Select the leftovers you want to delete."))
             return
-        if not messagebox.askyesno("Confirmar eliminación", f"¿Eliminar permanentemente {len(sel)} resto(s) seleccionados?"):
+        reg_keys = [meta[iid][1] for iid in sel if meta[iid][0] != "dir"]
+        bkp_dir = prepare_backup_dir(base_dir, f"leftovers_{prog_name}") if reg_keys else ""
+        if not confirm_typed_action(
+            win,
+            tr(f"Eliminar restos de {prog_name}", f"Delete leftovers for {prog_name}"),
+            tr(f"Se eliminarán {len(sel)} carpeta(s)/clave(s) de Registro residuales de {prog_name}.", f"{len(sel)} leftover folder(s)/Registry key(s) from {prog_name} will be deleted."),
+            tr(
+                "Esta acción borra permanentemente carpetas y claves de Registro seleccionadas. "
+                "Verifica que ningún otro programa dependa de ellas.",
+                "This permanently deletes the selected folders and Registry keys. "
+                "Verify that no other program depends on them.",
+            ),
+            backup_note=(tr(f"Backup .reg de claves previo en: {bkp_dir}", f"Pre-change .reg backup at: {bkp_dir}") if bkp_dir else ""),
+        ):
             return
         cmds = []
+        if bkp_dir and reg_keys:
+            bkp_ps = build_backup_ps_snippet(bkp_dir, reg_keys=reg_keys)
+            if bkp_ps:
+                cmds.append(bkp_ps)
         for iid in sel:
             kind, path = meta[iid]
+            if not path or len(path.strip()) <= 3:
+                continue
             pe = path.replace("'", "''")
             if kind == "dir":
-                cmds.append(f"Remove-Item -LiteralPath '{pe}' -Recurse -Force -ErrorAction SilentlyContinue; Write-Output '[OK] Carpeta borrada: {pe}'")
+                cmds.append(f"if (Test-Path -LiteralPath '{pe}') {{ Remove-Item -LiteralPath '{pe}' -Recurse -Force -ErrorAction SilentlyContinue; Write-Output '[OK] Carpeta borrada: {pe}' }}")
             else:
                 cmds.append(f"reg.exe delete '{pe}' /f 2>$null | Out-Null; Write-Output '[OK] Clave borrada: {pe}'")
-        status_bar.start(f"Eliminando {len(sel)} resto(s) de {prog_name}")
-        run_ps_elevated(
-            "\n".join(cmds), visible=False, cwd=base_dir,
-            on_done=lambda ok, _l: root.after(0, lambda: (status_bar.finish(ok, "Restos eliminados" if ok else "Error al eliminar restos"), win.winfo_exists() and win.destroy())),
-        )
+        status_bar.start(tr(f"Eliminando {len(sel)} resto(s) de {prog_name}", f"Deleting {len(sel)} leftover(s) for {prog_name}"))
+
+        def _after_wipe(ok, _l):
+            record_audit_event("leftovers_wiped", target=prog_name, detail=f"count={len(sel)}", outcome="ok" if ok else "error", backup_dir=bkp_dir)
+            root.after(0, lambda: (status_bar.finish(ok, tr("Restos eliminados", "Leftovers deleted") if ok else tr("Error al eliminar restos", "Error deleting leftovers")), win.winfo_exists() and win.destroy()))
+
+        run_ps_elevated("\n".join(cmds), visible=False, cwd=base_dir, on_done=_after_wipe)
 
     bar = tk.Frame(win, bg=BG)
     bar.pack(fill="x", padx=12, pady=(0, 12))
@@ -377,17 +425,19 @@ def _build_large_files_tab(tab_large, root, status_bar):
 
     def delete_large():
         sel = tv_l.selection()
-        if not sel or not messagebox.askyesno("Eliminar", f"¿Eliminar permanentemente {len(sel)} archivo(s)?"):
+        if not sel or not messagebox.askyesno(
+            tr("Mover a la Papelera", "Move to Recycle Bin"),
+            tr(f"¿Enviar {len(sel)} archivo(s) grandes a la Papelera de reciclaje?", f"Move {len(sel)} large file(s) to the Recycle Bin?"),
+        ):
             return
         removed = 0
         for iid in sel:
-            try:
-                os.remove(l_paths[iid])
+            fp = l_paths.get(iid, "")
+            if _send_to_recycle_bin(fp):
                 tv_l.delete(iid)
                 removed += 1
-            except OSError as exc:
-                _LOG.debug("delete_large failed (%s): %s", iid, exc)
-        status_bar.finish(True, f"Eliminados {removed} archivo(s) grandes")
+        record_audit_event("large_files_recycled", target=f"{removed}/{len(sel)} files", outcome="ok" if removed == len(sel) else "partial")
+        status_bar.finish(True, tr(f"Movidos {removed} archivo(s) a la Papelera", f"Moved {removed} file(s) to Recycle Bin"))
 
     bar_l = tk.Frame(tab_large, bg=BG)
     bar_l.pack(fill="x", padx=12, pady=(0, 10))
@@ -439,18 +489,20 @@ def _build_duplicates_tab(tab_dups, root, status_bar):
 
     def delete_dups():
         sel = tv_d.selection()
-        if not sel or not messagebox.askyesno("Eliminar duplicados", f"¿Eliminar permanentemente {len(sel)} archivo(s)?"):
+        if not sel or not messagebox.askyesno(
+            tr("Mover duplicados a la Papelera", "Move duplicates to Recycle Bin"),
+            tr(f"¿Enviar {len(sel)} archivo(s) duplicados a la Papelera de reciclaje?", f"Move {len(sel)} duplicate file(s) to the Recycle Bin?"),
+        ):
             return
         removed = 0
         for iid in sel:
-            try:
-                os.remove(dup_map[iid][1])
+            fp = dup_map[iid][1]
+            if _send_to_recycle_bin(fp):
                 tv_d.delete(iid)
                 dup_map.pop(iid, None)
                 removed += 1
-            except OSError as exc:
-                _LOG.debug("delete_dups failed (%s): %s", iid, exc)
-        status_bar.finish(True, f"Eliminados {removed} duplicado(s)")
+        record_audit_event("duplicates_recycled", target=f"{removed}/{len(sel)} files", outcome="ok" if removed == len(sel) else "partial")
+        status_bar.finish(True, tr(f"Movidos {removed} duplicado(s) a la Papelera", f"Moved {removed} duplicate(s) to Recycle Bin"))
 
     bar_d = tk.Frame(tab_dups, bg=BG)
     bar_d.pack(fill="x", padx=12, pady=(0, 10))

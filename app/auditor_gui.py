@@ -4,7 +4,7 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from audit_engine import (
     PS_BATCH_HELPERS,
@@ -40,9 +40,13 @@ from discovery_store import (
 from i18n import detect_system_lang, filter_key_from_label, filter_label, get_lang, set_lang, tr
 from safety_guard import (
     build_backup_ps_snippet,
+    check_os_compatibility,
     confirm_typed_action,
     create_system_backup,
     prepare_backup_dir,
+    get_audit_log_path,
+    record_audit_event,
+    set_audit_base_dir,
 )
 from panels import (
     ACCENT,
@@ -179,7 +183,7 @@ class AuditorApp:
         self._log_text = None
         self._batch_buttons = ()
 
-        root.title("Nesasio v2.1.0")
+        root.title("Nesasio v2.1.1")
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         win_w = min(1240, max(980, sw - 48))
         win_h = min(740, max(580, sh - 80))
@@ -701,8 +705,56 @@ class AuditorApp:
                 self._log_text.delete("1.0", "end")
                 self._log_text.config(state="disabled")
 
-        _btn(top, "Limpiar", _clear_all, "neutral", 9, 3, 9).pack(side="right", padx=(6, 0))
-        _btn(top, "Copiar", _copy_all, "neutral", 9, 3, 9).pack(side="right")
+        def _open_backups_dir():
+            bkp_root = os.path.join(self.base_dir, "backups")
+            os.makedirs(bkp_root, exist_ok=True)
+            try:
+                os.startfile(bkp_root)
+            except OSError as exc:
+                messagebox.showerror(tr("Error", "Error"), str(exc))
+
+        def _open_audit_log():
+            p = get_audit_log_path(self.base_dir)
+            if not p or not os.path.isfile(p):
+                messagebox.showinfo(
+                    tr("Sin registros", "No audit trail yet"),
+                    tr("Aún no se ha registrado ningún evento en audit_trail.jsonl.", "No events have been recorded in audit_trail.jsonl yet."),
+                )
+                return
+            try:
+                os.startfile(p)
+            except OSError as exc:
+                messagebox.showerror(tr("Error", "Error"), str(exc))
+
+        def _restore_reg_backup():
+            bkp_root = os.path.join(self.base_dir, "backups")
+            os.makedirs(bkp_root, exist_ok=True)
+            fpath = filedialog.askopenfilename(
+                parent=win,
+                initialdir=bkp_root,
+                title=tr("Seleccionar archivo de respaldo .reg", "Select .reg backup file"),
+                filetypes=[("Registry backups", "*.reg"), ("All files", "*.*")],
+            )
+            if not fpath:
+                return
+            if not messagebox.askyesno(
+                tr("Restaurar respaldo .reg", "Restore .reg backup"),
+                tr(
+                    f"¿Importar este archivo de Registro como Administrador?\n\n{fpath}\n\nReinicia Windows después si afecta a un servicio.",
+                    f"Import this Registry file as Administrator?\n\n{fpath}\n\nRestart Windows afterwards if it affects a service.",
+                ),
+            ):
+                return
+            pe = fpath.replace("'", "''")
+            ps = f"& reg.exe import '{pe}' 2>&1"
+            self._exec_action(tr(f"Restaurar backup: {os.path.basename(fpath)}", f"Restore backup: {os.path.basename(fpath)}"), ps)
+            record_audit_event("backup_restored", target=os.path.basename(fpath), detail=fpath, outcome="requested")
+
+        _btn(top, tr("Limpiar", "Clear"), _clear_all, "neutral", 9, 3, 9).pack(side="right", padx=(6, 0))
+        _btn(top, tr("Copiar", "Copy"), _copy_all, "neutral", 9, 3, 9).pack(side="right", padx=(6, 0))
+        _btn(top, tr("Restaurar .reg…", "Restore .reg…"), _restore_reg_backup, "primary", 9, 3, 9).pack(side="right", padx=(6, 0))
+        _btn(top, tr("Abrir audit_trail", "Open audit_trail"), _open_audit_log, "neutral", 9, 3, 9).pack(side="right", padx=(6, 0))
+        _btn(top, tr("Abrir backups", "Open backups"), _open_backups_dir, "neutral", 9, 3, 9).pack(side="right")
 
         wrap = tk.Frame(win, bg=BG, highlightbackground=BORDER, highlightthickness=1)
         wrap.pack(fill="both", expand=True, padx=12, pady=(8, 12))
@@ -758,6 +810,12 @@ class AuditorApp:
             cancelled = cancel_ev.is_set()
             status_tag = "CANCELADO" if cancelled else ("OK" if ok else "AVISO/ERROR")
             self._append_log(f"{label} ({status_tag})", log_txt)
+            record_audit_event(
+                "action_finished",
+                target=label,
+                detail=f"status={status_tag}",
+                outcome="cancelled" if cancelled else ("ok" if ok else "error"),
+            )
 
             def _ui():
                 self._batch_running = False
@@ -851,6 +909,12 @@ class AuditorApp:
             cancelled = cancel_ev.is_set()
             status_tag = "CANCELADO" if cancelled else ("OK" if (ok and stats["err"] == 0) else "AVISO/ERROR")
             self._append_log(f"{label} ({status_tag})", log_txt)
+            record_audit_event(
+                "action_finished",
+                target=label,
+                detail=f"step={stats['step']}/{total} ok={stats['ok']} warn={stats['warn']} err={stats['err']}",
+                outcome="cancelled" if cancelled else ("ok" if (ok and stats["err"] == 0) else "error"),
+            )
 
             def _ui_done():
                 self._batch_running = False
@@ -1155,6 +1219,7 @@ class AuditorApp:
                     ),
                 )
             self._append_log(tr("Blindaje [SYSTEM]", "[SYSTEM] Shield"), tr(f"Acción '{action_label}' bloqueada sobre {len(shielded)} elemento(s) protegido(s).", f"Action '{action_label}' blocked on {len(shielded)} protected item(s)."))
+            record_audit_event("shield_blocked", target=action_label, detail=", ".join(it.nombre for it in shielded[:12]), outcome="blocked")
             return []
         ok = messagebox.askyesno(
             tr("Elementos blindados [SYSTEM] omitidos", "Shielded [SYSTEM] items skipped"),
@@ -1601,18 +1666,33 @@ class AuditorApp:
 
 if __name__ == "__main__":
     _base = os.path.dirname(os.path.abspath(__file__))
+    set_audit_base_dir(_base)
     _cfg = load_deter_config(_base)
     set_lang(_cfg.get("lang") or detect_system_lang())
+    if os.environ.get("NESASIO_SKIP_COMPAT_CHECK") != "1":
+        _compat_ok, _msg_es, _msg_en = check_os_compatibility()
+        if not _compat_ok:
+            record_audit_event("env_blocked", target="compatibility_gate", detail=_msg_en, outcome="blocked")
+            _r_err = tk.Tk()
+            _r_err.withdraw()
+            messagebox.showerror(
+                tr("Entorno no compatible — Nesasio", "Unsupported Environment — Nesasio"),
+                tr(_msg_es, _msg_en) + "\n\n" + tr("La aplicación se cerrará por seguridad.", "The application will exit for safety."),
+            )
+            _r_err.destroy()
+            sys.exit(1)
     if not require_admin_or_relaunch(__file__):
         sys.exit(0)
     root = tk.Tk()
-    if _cfg.get("terms_accepted_v4") is not True:
+    if _cfg.get("terms_accepted_v5") is not True:
         root.withdraw()
         if show_terms_gate(root, _base) is not True:
+            record_audit_event("terms_declined", target="terms_accepted_v5", detail="User declined clickwrap gate", outcome="declined")
             root.destroy()
             sys.exit(0)
-        _cfg["terms_accepted_v4"] = True
+        _cfg["terms_accepted_v5"] = True
         save_deter_config(_base, _cfg)
+        record_audit_event("terms_accepted_clickwrap", target="terms_accepted_v5", detail="18+ advanced user accepted EULA/MIT/Disclaimer/Privacy", outcome="accepted")
         root.deiconify()
     app = AuditorApp(root)
     if "--guardian" in sys.argv:
