@@ -34,6 +34,7 @@ app/reapply_telemetry.ps1
 *.tmp
 *.exe
 DriversBackup_*/
+app/backups/
 
 # Editors / OS
 .vscode/

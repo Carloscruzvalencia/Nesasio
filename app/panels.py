@@ -10,6 +10,7 @@ from catalogs import (
     get_item_impact,
     get_net_sync_status,
 )
+from i18n import english_privacy_summary, get_lang, localize_eula_section, tr
 from win_api import query_ci_events
 
 _LOG = logging.getLogger("nesasio")
@@ -140,7 +141,7 @@ class GlobalStatusBar:
         left.pack(side="left", fill="x", expand=True)
         self._lbl_dot = tk.Label(left, text="●", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9, "bold"), width=2)
         self._lbl_dot.pack(side="left")
-        self._lbl_main = tk.Label(left, text="Listo", bg=SURFACE, fg=TEXT, font=("Segoe UI", 9, "bold"), anchor="w")
+        self._lbl_main = tk.Label(left, text=tr("Listo", "Ready"), bg=SURFACE, fg=TEXT, font=("Segoe UI", 9, "bold"), anchor="w")
         self._lbl_main.pack(side="left", padx=(2, 8))
         self._lbl_detail = tk.Label(left, text="", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9), anchor="w")
         self._lbl_detail.pack(side="left", fill="x", expand=True)
@@ -149,8 +150,8 @@ class GlobalStatusBar:
         right.pack(side="right")
         self._prog = ttk.Progressbar(right, orient="horizontal", length=160, mode="determinate", style="Dark.Horizontal.TProgressbar")
         self._lbl_elapsed = tk.Label(right, text="", bg=SURFACE, fg=MUTED, font=("Consolas", 9), width=6, anchor="e")
-        self._btn_cancel = make_btn(right, "Cancelar", self._trigger_cancel, "danger", padx=8, pady=2, font_size=8)
-        self._btn_log = make_btn(right, "Registro", self._trigger_log, "neutral", padx=8, pady=2, font_size=8) if on_open_log else None
+        self._btn_cancel = make_btn(right, tr("Cancelar", "Cancel"), self._trigger_cancel, "danger", padx=8, pady=2, font_size=8)
+        self._btn_log = make_btn(right, tr("Registro", "Log"), self._trigger_log, "neutral", padx=8, pady=2, font_size=8) if on_open_log else None
         if self._btn_log:
             self._btn_log.pack(side="right", padx=(6, 0))
 
@@ -163,8 +164,8 @@ class GlobalStatusBar:
     def _trigger_cancel(self):
         cb = self._cancel_cb
         if cb and self._running:
-            self._btn_cancel.config(state="disabled", text="Cancelando...")
-            self.update_detail("Cancelando operación en curso...")
+            self._btn_cancel.config(state="disabled", text=tr("Cancelando...", "Cancelling..."))
+            self.update_detail(tr("Cancelando operación en curso...", "Cancelling current operation..."))
             cb()
 
     def _trigger_log(self):
@@ -191,7 +192,7 @@ class GlobalStatusBar:
         self._prog.pack_forget()
         self._lbl_elapsed.pack_forget()
         self._btn_cancel.pack_forget()
-        self._btn_cancel.config(state="normal", text="Cancelar")
+        self._btn_cancel.config(state="normal", text=tr("Cancelar", "Cancel"))
 
     def _tick(self):
         if not self._running or not self._alive():
@@ -237,8 +238,8 @@ class GlobalStatusBar:
         self._spin_idx = 0
         self._lbl_dot.config(text=self._SPINNER[0], fg=ACCENT)
         self._lbl_main.config(text=self._clip(msg, 72), fg=TEXT)
-        self._lbl_detail.config(text="Iniciando...", fg=MUTED)
-        self._btn_cancel.config(state="normal", text="Cancelar")
+        self._lbl_detail.config(text=tr("Iniciando...", "Starting..."), fg=MUTED)
+        self._btn_cancel.config(state="normal", text=tr("Cancelar", "Cancel"))
 
         anchor = self._btn_log
         pack_kw = {"side": "right", "padx": (6, 0)}
@@ -323,23 +324,31 @@ def make_scrollable(parent):
 def _load_terms_text(base_dir):
     proj_root = os.path.dirname(base_dir)
     blocks = []
+    lang = get_lang()
     for fname in ("LICENSE", "EULA.md", "DISCLAIMER.md", "PRIVACY.md"):
+        if fname == "PRIVACY.md" and lang == "en":
+            blocks.append(english_privacy_summary())
+            continue
         fpath = os.path.join(proj_root, fname)
         if not os.path.isfile(fpath):
             continue
         try:
             with open(fpath, encoding="utf-8", errors="ignore") as fh:
-                blocks.append(fh.read().strip())
+                content = fh.read().strip()
+                if fname == "EULA.md":
+                    content = localize_eula_section(content)
+                blocks.append(content)
         except OSError as exc:
             _LOG.debug("Could not read %s: %s", fname, exc)
     if not blocks:
-        blocks.append(
-            "RELEVO EXPRESO DE RESPONSABILIDAD (MIT LICENSE)\n\n"
+        blocks.append(tr(
+            "PELIGRO: ESTA APP PUEDE DAÑAR E INHABILITAR TU DISPOSITIVO. ÚSALA BAJO TU PROPIO RIESGO.\n\n"
             "Nesasio realiza cambios administrativos avanzados en Windows (servicios, Registro, tareas programadas, "
-            "Firewall, drivers y procesos). El uso de este software se realiza bajo tu exclusiva responsabilidad.\n\n"
-            "PRIVACIDAD Y HONESTIDAD:\n"
-            "Esta aplicación es 100 % local, no recopila datos personales, no incluye telemetría ni rastreadores."
-        )
+            "Firewall, controladores y procesos). El uso de este software se realiza bajo tu exclusiva responsabilidad.",
+            "DANGER: THIS APP CAN DAMAGE AND DISABLE YOUR DEVICE. USE IT AT YOUR OWN RISK.\n\n"
+            "Nesasio performs low-level administrative changes on Windows (services, Registry, scheduled tasks, "
+            "Firewall, drivers, and processes). You use this software entirely at your own risk.",
+        ))
     return ("\n\n" + ("─" * 68) + "\n\n").join(blocks).strip()
 
 
@@ -355,7 +364,10 @@ def show_terms_gate(root, base_dir):
     """Aviso legal y relevo de responsabilidad obligatorio de una sola vez antes de abrir la app."""
     accepted = [False]
     win = tk.Toplevel(root)
-    win.title("Nesasio — PELIGRO: PUEDE DAÑAR E INHABILITAR TU DISPOSITIVO")
+    win.title(tr(
+        "Nesasio — PELIGRO: PUEDE DAÑAR E INHABILITAR TU DISPOSITIVO",
+        "Nesasio — DANGER: CAN DAMAGE AND DISABLE YOUR DEVICE",
+    ))
     win.configure(bg=BG)
     apply_window_icon(win, base_dir)
     win.update_idletasks()
@@ -376,27 +388,51 @@ def show_terms_gate(root, base_dir):
             _LOG.debug("logo_32.png load skipped: %s", exc)
     hdr_txt = tk.Frame(hdr, bg="#1A090B")
     hdr_txt.pack(side="left")
-    tk.Label(hdr_txt, text="PELIGRO — ESTA APP PUEDE DAÑAR E INHABILITAR TU DISPOSITIVO", bg="#1A090B", fg="#F87171", font=("Segoe UI", 12, "bold")).pack(anchor="w")
-    tk.Label(hdr_txt, text="ÚSALA BAJO TU PROPIO RIESGO. Si no sabes exactamente qué haces, pulsa «Rechazar y salir».", bg="#1A090B", fg="#FECACA", font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(2, 0))
+    tk.Label(
+        hdr_txt,
+        text=tr(
+            "PELIGRO — ESTA APP PUEDE DAÑAR E INHABILITAR TU DISPOSITIVO",
+            "DANGER — THIS APP CAN DAMAGE AND DISABLE YOUR DEVICE",
+        ),
+        bg="#1A090B", fg="#F87171", font=("Segoe UI", 12, "bold"),
+    ).pack(anchor="w")
+    tk.Label(
+        hdr_txt,
+        text=tr(
+            "ÚSALA BAJO TU PROPIO RIESGO. Si no sabes exactamente qué haces, pulsa «Rechazar y salir».",
+            "USE IT AT YOUR OWN RISK. If you are not sure what you are doing, click \"Decline & Exit\".",
+        ),
+        bg="#1A090B", fg="#FECACA", font=("Segoe UI", 9, "bold"),
+    ).pack(anchor="w", pady=(2, 0))
     tk.Frame(win, bg=DANGER, height=2).pack(fill="x")
 
     warn_box = tk.Frame(win, bg="#360C11", highlightbackground=DANGER, highlightthickness=2, padx=14, pady=10)
     warn_box.pack(fill="x", padx=16, pady=(12, 4))
     tk.Label(
         warn_box,
-        text="⛔  ADVERTENCIA CRÍTICA — RIESGO REAL DE DEJAR EL PC INUTILIZABLE",
+        text=tr(
+            "⛔  ADVERTENCIA CRÍTICA — RIESGO REAL DE DEJAR EL PC INUTILIZABLE",
+            "⛔  CRITICAL WARNING — REAL RISK OF RENDERING YOUR PC UNUSABLE",
+        ),
         bg="#360C11", fg="#FFFFFF", font=("Segoe UI", 10, "bold"), anchor="w",
     ).pack(fill="x")
     tk.Label(
         warn_box,
-        text=(
-            "Esta herramienta altera componentes críticos de Windows (servicios, Registro, tareas, Firewall, procesos y drivers).\n"
-            "Un cambio indebido PUEDE DAÑAR, DEJAR SIN ARRANQUE O INHABILITAR TU DISPOSITIVO:\n"
-            "  • Pantallazos azules o PC que no arranca (INACCESSIBLE_BOOT_DEVICE 0x7B / 0xC0000034).\n"
-            "  • Rotura de Microsoft Store, Xbox/Game Pass, Windows Terminal (wt.exe) o terminales de VS Code / Antigravity (0xC0EA0001).\n"
-            "  • Pérdida de red, audio, impresoras, controladores, archivos o corrupción del sistema operativo.\n\n"
+        text=tr(
+            "Nesasio modifica servicios, Registro, tareas programadas, Firewall, controladores y procesos de Windows.\n"
+            "Un uso indebido PUEDE DAÑAR EL KERNEL, corromper la cadena de arranque o dejar tu equipo inutilizable:\n"
+            "  • Fallos críticos del kernel, corrupción de arranque o pérdida de acceso al sistema operativo.\n"
+            "  • Degradación o fallo de subsistemas esenciales (almacenamiento, seguridad, red y carga de drivers).\n"
+            "  • Pérdida permanente de datos o inestabilidad grave del hardware y del entorno del sistema.\n\n"
             "NO CONTINÚES sin una COPIA DE SEGURIDAD completa en otro disco/nube y un PUNTO DE RESTAURACIÓN.\n"
-            "El escudo [SYSTEM] reduce accidentes, pero NO garantiza cero fallos ni sustituye una copia de seguridad."
+            "El escudo [SYSTEM] reduce accidentes, pero NO garantiza cero fallos ni sustituye una copia de seguridad.",
+            "Nesasio modifies Windows services, Registry keys, scheduled tasks, Firewall rules, drivers, and processes.\n"
+            "Misuse CAN DAMAGE THE KERNEL, corrupt the boot chain, or render your device unusable:\n"
+            "  • Critical kernel failures, boot corruption, or complete loss of operating system access.\n"
+            "  • Failure of core subsystems (storage, security, networking, and driver loading).\n"
+            "  • Permanent data loss or severe hardware and system instability.\n\n"
+            "DO NOT PROCEED without a FULL BACKUP on another drive/cloud and a SYSTEM RESTORE POINT.\n"
+            "The [SYSTEM] shield helps prevent accidents, but does NOT guarantee zero risk or replace a backup.",
         ),
         bg="#360C11", fg="#FECACA", font=("Segoe UI", 9), justify="left", anchor="w",
     ).pack(fill="x", pady=(4, 0))
@@ -420,9 +456,9 @@ def show_terms_gate(root, base_dir):
     foot = tk.Frame(win, bg=SURFACE, padx=16, pady=10)
     foot.pack(side="bottom", fill="x")
     tk.Frame(win, bg=BORDER, height=1).pack(side="bottom", fill="x")
-    make_btn(foot, "Rechazar y salir", _on_reject, "danger", 14, 6, 9).pack(side="left")
-    make_btn(foot, "Crear punto de restauración…", _open_restore_point_ui, "neutral", 12, 6, 9).pack(side="left", padx=(10, 0))
-    btn_accept = make_btn(foot, "Aceptar y continuar", _on_accept, "primary", 16, 6, 9, state="disabled")
+    make_btn(foot, tr("Rechazar y salir", "Decline & Exit"), _on_reject, "danger", 14, 6, 9).pack(side="left")
+    make_btn(foot, tr("Crear punto de restauración…", "Create Restore Point…"), _open_restore_point_ui, "neutral", 12, 6, 9).pack(side="left", padx=(10, 0))
+    btn_accept = make_btn(foot, tr("Aceptar y continuar", "Accept & Continue"), _on_accept, "primary", 16, 6, 9, state="disabled")
     btn_accept.config(bg=ELEVATED, fg=DIM, disabledforeground=DIM, cursor="arrow")
     btn_accept.pack(side="right")
 
@@ -430,10 +466,14 @@ def show_terms_gate(root, base_dir):
     chk_box.pack(side="bottom", fill="x")
     tk.Checkbutton(
         chk_box,
-        text=(
-            "Entiendo y acepto BAJO MI EXCLUSIVO RIESGO que ESTA APP PUEDE DAÑAR E INHABILITAR MI DISPOSITIVO,\n"
-            "dejar Windows sin arrancar o provocar pérdida de datos y programas. He realizado (o asumo no hacer)\n"
-            "una copia de seguridad y un punto de restauración, y acepto la Licencia, Relevo y Privacidad."
+        text=tr(
+            "Consentimiento expreso (clickwrap): he leído y acepto el EULA, la Licencia MIT, el Relevo de\n"
+            "responsabilidad y la Política de Privacidad. Entiendo que esta app puede dañar e inhabilitar el\n"
+            "dispositivo si se usa indebidamente, y conozco la recomendación de backup y punto de restauración.\n"
+            "Se mantienen a salvo los derechos irrenunciables del consumidor (dolo / negligencia grave).",
+            "Explicit consent (clickwrap): I have read and accept the EULA, MIT License, Disclaimer, and\n"
+            "Privacy Pledge. I understand this app can damage or disable my device if misused, and I know\n"
+            "to keep a full backup and Restore Point. Statutory consumer rights and non-excludable liability remain intact.",
         ),
         variable=ack_var, command=_on_toggle, bg=BG, fg=TEXT, selectcolor=SURFACE,
         activebackground=BG, activeforeground=TEXT, font=("Segoe UI", 9, "bold"), justify="left", anchor="w", cursor="hand2",
@@ -459,15 +499,16 @@ def show_terms_gate(root, base_dir):
 
 def show_help_guide(root):
     win = tk.Toplevel(root)
-    win.title("Guía rápida — Nesasio")
+    win.title(tr("Guía rápida — Nesasio", "Quick Guide — Nesasio"))
     win.geometry("640x400")
     win.configure(bg=BG)
-    tk.Label(win, text="Guía rápida", bg=BG, fg=TEXT, font=("Segoe UI", 13, "bold"), pady=12, padx=16).pack(anchor="w")
-    guide = (
+    tk.Label(win, text=tr("Guía rápida", "Quick Guide"), bg=BG, fg=TEXT, font=("Segoe UI", 13, "bold"), pady=12, padx=16).pack(anchor="w")
+    guide = tr(
         "1. Qué hace esta aplicación\n"
-        "   Vigila servicios, procesos, tareas y políticas de Windows en tiempo real.\n"
+        "   Vigila servicios, drivers, procesos, tareas y políticas de Windows en tiempo real.\n"
         "   Guarda la fecha de descubrimiento de cada tarea/servicio para detectar cambios recientes.\n\n"
         "2. Código de colores\n"
+        "   • Escudo rojo SYSTEM: driver o servicio crítico blindado (visible, solo lectura).\n"
         "   • Gris neutro: detenido o bloqueado correctamente.\n"
         "   • Ámbar: pendiente de reinicio o re-habilitado.\n"
         "   • Rojo: activo ahora o política alterada.\n\n"
@@ -475,9 +516,24 @@ def show_help_guide(root):
         "   Filtra por categoría, 'Activos ahora' o 'Nuevos (últimas 24h)'.\n"
         "   Usa 'Compartir GitHub' para aportar voluntariamente servicios/tareas sanitizados.\n\n"
         "4. Pestañas\n"
-        "   • Rendimiento: Red TCP/UDP, Disco E/S, Handles, CPU, GPU y RAM.\n"
+        "   • Rendimiento: vista Agrupado/Árbol (PID), Red ETW, Disco E/S, Inspector y DLLs.\n"
         "   • Auditoría: vigilancia y control en vivo de servicios, tareas y políticas.\n"
-        "   • Tweaks y Apps: ajustes de sistema, desinstalador y actualizador Winget."
+        "   • Tweaks y Apps: ajustes de sistema, desinstalador y actualizador Winget.",
+        "1. What this application does\n"
+        "   Monitors Windows services, drivers, processes, scheduled tasks, and policies in real time.\n"
+        "   Stores the first-seen date of each task/service to spot recent changes.\n\n"
+        "2. Color coding\n"
+        "   • Red SYSTEM shield: critical shielded driver or service (visible, read-only).\n"
+        "   • Neutral gray: stopped or blocked properly.\n"
+        "   • Amber: pending reboot or re-enabled.\n"
+        "   • Red: active now or altered policy.\n\n"
+        "3. Batch actions & community catalog\n"
+        "   Filter by category, 'Active now', or 'New (last 24h)'.\n"
+        "   Use 'Share GitHub' to voluntarily contribute sanitized entries.\n\n"
+        "4. Tabs\n"
+        "   • Performance: Grouped/Tree (PID) view, ETW Network, Disk I/O, Inspector, and DLL finder.\n"
+        "   • Audit: live monitoring and control of services, tasks, and policies.\n"
+        "   • Tweaks & Apps: system tweaks, uninstaller, and Winget updater.",
     )
     txt = tk.Text(win, bg=SURFACE, fg=TEXT, font=("Segoe UI", 9), relief="flat", wrap="word", padx=14, pady=12)
     txt.pack(fill="both", expand=True, padx=16, pady=(0, 16))

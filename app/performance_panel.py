@@ -5,6 +5,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from i18n import tr
 from net_etw import EtwNetworkMonitor, NetUsageStore
 from panels import (
     ACCENT,
@@ -64,23 +65,23 @@ _UWP_HOST_NAMES = {
 }
 
 _COL_DEFS = [
-    ("tx", "Red Env.", 72, "e", False),
-    ("rx", "Red Rec.", 72, "e", False),
-    ("net_day", "Red Hoy", 74, "e", False),
-    ("net_mon", "Red Mes", 76, "e", False),
-    ("disk", "Disco E/S", 74, "e", False),
-    ("cnt", "Inst.", 40, "center", False),
-    ("pid", "PID", 54, "center", False),
-    ("handles", "Handles", 62, "center", False),
-    ("cpu", "CPU %", 58, "center", False),
-    ("gpu", "GPU %", 50, "center", False),
-    ("priv_mb", "Priv. MB", 64, "e", False),
-    ("ws_mb", "WS MB", 64, "e", False),
-    ("desc", "Descripción", 190, "w", True),
-    ("company", "Empresa", 145, "w", False),
-    ("remote", "Destino remoto", 125, "w", True),
-    ("state", "Estado", 98, "center", False),
-    ("exe", "Ruta ejecutable", 200, "w", True),
+    ("tx", ("Red Env.", "Net Sent"), 72, "e", False),
+    ("rx", ("Red Rec.", "Net Recv"), 72, "e", False),
+    ("net_day", ("Red Hoy", "Net Today"), 74, "e", False),
+    ("net_mon", ("Red Mes", "Net Month"), 76, "e", False),
+    ("disk", ("Disco E/S", "Disk I/O"), 74, "e", False),
+    ("cnt", ("Inst.", "Cnt"), 40, "center", False),
+    ("pid", ("PID", "PID"), 54, "center", False),
+    ("handles", ("Handles", "Handles"), 62, "center", False),
+    ("cpu", ("CPU %", "CPU %"), 58, "center", False),
+    ("gpu", ("GPU %", "GPU %"), 50, "center", False),
+    ("priv_mb", ("Priv. MB", "Priv. MB"), 64, "e", False),
+    ("ws_mb", ("WS MB", "WS MB"), 64, "e", False),
+    ("desc", ("Descripción", "Description"), 190, "w", True),
+    ("company", ("Empresa", "Company"), 145, "w", False),
+    ("remote", ("Destino remoto", "Remote"), 125, "w", True),
+    ("state", ("Estado", "State"), 98, "center", False),
+    ("exe", ("Ruta ejecutable", "Executable path"), 200, "w", True),
 ]
 
 _FW_STATE_MAP = {
@@ -584,18 +585,18 @@ def _render_perf_rows(tv, parent, rows, state, search_var, resort=False):
 def _build_legend_strip(parent):
     leg = tk.Frame(parent, bg=BG, padx=14, pady=2)
     leg.pack(fill="x", pady=(0, 3))
-    tk.Label(leg, text="Tipos:", bg=BG, fg=DIM, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 8))
+    tk.Label(leg, text=tr("Tipos:", "Types:"), bg=BG, fg=DIM, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 8))
     for lbl, color in [
-        ("Servicio", "#FDA4AF"),
-        ("Usuario", "#C4B5FD"),
+        (tr("Servicio", "Service"), "#FDA4AF"),
+        (tr("Usuario", "User"), "#C4B5FD"),
         ("UWP / AppContainer", "#67E8F9"),
         ("Kernel / PPL", "#FCA5A5"),
-        ("Suspendido", "#6B7280"),
-        ("Alto / Firewall", "#F87171"),
+        (tr("Suspendido", "Suspended"), "#6B7280"),
+        (tr("Alto / Firewall", "High / Firewall"), "#F87171"),
     ]:
         tk.Label(leg, text="■", bg=BG, fg=color, font=("Segoe UI", 8)).pack(side="left", padx=(0, 2))
         tk.Label(leg, text=lbl, bg=BG, fg=MUTED, font=("Segoe UI", 8)).pack(side="left", padx=(0, 10))
-    tk.Label(leg, text="Doble clic: Inspector completo", bg=BG, fg=DIM, font=("Segoe UI", 8)).pack(side="right")
+    tk.Label(leg, text=tr("Doble clic: Inspector completo", "Double-click: Full Inspector"), bg=BG, fg=DIM, font=("Segoe UI", 8)).pack(side="right")
 
 
 def _build_perf_tree(parent, on_sort):
@@ -603,10 +604,10 @@ def _build_perf_tree(parent, on_sort):
     wrap.pack(fill="both", expand=True, padx=12, pady=(0, 8))
     cols = tuple(c[0] for c in _COL_DEFS)
     tv = ttk.Treeview(wrap, columns=cols, show="tree headings", style="Dark.Treeview")
-    tv.heading("#0", text="Proceso", command=lambda: on_sort("proc"))
+    tv.heading("#0", text=tr("Proceso", "Process"), command=lambda: on_sort("proc"))
     tv.column("#0", width=220, anchor="w", minwidth=140, stretch=True)
     for cid, h, w, anc, st in _COL_DEFS:
-        tv.heading(cid, text=h, command=lambda c=cid: on_sort(c))
+        tv.heading(cid, text=tr(h[0], h[1]), command=lambda c=cid: on_sort(c))
         tv.column(cid, width=w, anchor=anc, minwidth=44, stretch=st)
     vsb = ttk.Scrollbar(wrap, orient="vertical", command=tv.yview, style="Dark.Vertical.TScrollbar")
     hsb = ttk.Scrollbar(wrap, orient="horizontal", command=tv.xview)
@@ -644,22 +645,22 @@ def _build_perf_toolbar(bar, state, tv, cfg, base_dir, root, status_bar, cpu_cou
 
     def toggle_pause():
         state["paused"] = not state["paused"]
-        btn_pause.config(text="Reanudar" if state["paused"] else "Pausar")
+        btn_pause.config(text=tr("Reanudar", "Resume") if state["paused"] else tr("Pausar", "Pause"))
 
     def restart_explorer():
-        status_bar.start("Reiniciando explorer.exe")
+        status_bar.start(tr("Reiniciando explorer.exe", "Restarting explorer.exe"))
         ps = "Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }; Write-Output '[OK] Explorer reiniciado'"
-        run_ps_elevated(ps, visible=False, cwd=base_dir, on_done=lambda ok, _l: root.after(0, lambda: status_bar.finish(ok, "Explorer reiniciado · Identificadores liberados")))
+        run_ps_elevated(ps, visible=False, cwd=base_dir, on_done=lambda ok, _l: root.after(0, lambda: status_bar.finish(ok, tr("Explorer reiniciado · Identificadores liberados", "Explorer restarted · Handles released"))))
 
     def apply_cpu_rule(save_persistent):
         sel = tv.selection()
         if not sel or sel[0] not in state["row_map"]:
-            messagebox.showinfo("Sin selección", "Selecciona un proceso de la lista.")
+            messagebox.showinfo(tr("Sin selección", "No selection"), tr("Selecciona un proceso de la lista.", "Select a process from the list."))
             return
         r = state["row_map"][sel[0]]
         pname = r.get("base_name", r["proc"]).lower()
         if _is_protected_name(pname):
-            messagebox.showwarning("Proceso protegido", f"'{pname}' es un proceso crítico del sistema.")
+            messagebox.showwarning(tr("Proceso protegido", "Protected process"), tr(f"'{pname}' es un proceso crítico del sistema.", f"'{pname}' is a critical system process."))
             return
         prio, aff_lbl = prio_var.get(), aff_var.get()
         mask = aff_presets.get(aff_lbl, (1 << cpu_count) - 1)
@@ -668,9 +669,14 @@ def _build_perf_toolbar(bar, state, tv, cfg, base_dir, root, status_bar, cpu_cou
         if save_persistent:
             cfg["cpu_rules"][pname] = {"priority": prio, "affinity": mask, "affinity_label": aff_lbl}
             save_deter_config(base_dir, cfg)
-            status_bar.finish(True, f"Regla guardada: {pname} -> {prio} / {aff_lbl}")
+            status_bar.finish(True, tr(f"Regla guardada: {pname} -> {prio} / {aff_lbl}", f"Rule saved: {pname} -> {prio} / {aff_lbl}"))
         else:
-            status_bar.finish(ok_cnt > 0, f"Aplicado a {pname} ({ok_cnt} instancia(s))" if ok_cnt else f"No se pudo modificar {pname} (requiere Admin)")
+            status_bar.finish(
+                ok_cnt > 0,
+                tr(f"Aplicado a {pname} ({ok_cnt} instancia(s))", f"Applied to {pname} ({ok_cnt} instance(s))")
+                if ok_cnt
+                else tr(f"No se pudo modificar {pname} (requiere Admin)", f"Could not modify {pname} (requires Admin)"),
+            )
 
     def remove_cpu_rule():
         sel = tv.selection()
@@ -681,27 +687,27 @@ def _build_perf_toolbar(bar, state, tv, cfg, base_dir, root, status_bar, cpu_cou
         if key in cfg["cpu_rules"]:
             del cfg["cpu_rules"][key]
             save_deter_config(base_dir, cfg)
-            status_bar.finish(True, f"Regla eliminada para {key}")
+            status_bar.finish(True, tr(f"Regla eliminada para {key}", f"Rule removed for {key}"))
 
-    btn_view = make_btn(bar, "Vista: Agrupado", toggle_view_fn, "primary", 9, 4, 9)
+    btn_view = make_btn(bar, tr("Vista: Agrupado", "View: Grouped"), toggle_view_fn, "primary", 9, 4, 9)
     btn_view.pack(side="left", padx=(0, 4))
     state["btn_view"] = btn_view
-    make_btn(bar, "Buscar DLL", open_finder_fn, "neutral", 8, 4, 9).pack(side="left", padx=(0, 4))
-    btn_pause = make_btn(bar, "Pausar", toggle_pause, "neutral", 8, 4, 9)
+    make_btn(bar, tr("Buscar DLL", "Find DLL"), open_finder_fn, "neutral", 8, 4, 9).pack(side="left", padx=(0, 4))
+    btn_pause = make_btn(bar, tr("Pausar", "Pause"), toggle_pause, "neutral", 8, 4, 9)
     btn_pause.pack(side="left", padx=(0, 4))
     make_btn(bar, "Explorer", restart_explorer, "neutral", 8, 4, 9).pack(side="left", padx=(0, 6))
     tk.Frame(bar, bg=BORDER, width=1).pack(side="left", fill="y", padx=4, pady=2)
     ttk.Combobox(bar, textvariable=prio_var, state="readonly", width=10, style="Dark.TCombobox", values=list(PRIORITY_CLASSES.keys())).pack(side="left", padx=(4, 4))
     ttk.Combobox(bar, textvariable=aff_var, state="readonly", width=14, style="Dark.TCombobox", values=list(aff_presets.keys())).pack(side="left", padx=(0, 4))
-    make_btn(bar, "Aplicar", lambda: apply_cpu_rule(False), "neutral", 7, 4, 9).pack(side="left", padx=(0, 3))
-    make_btn(bar, "Guardar", lambda: apply_cpu_rule(True), "neutral", 7, 4, 9).pack(side="left", padx=(0, 3))
-    make_btn(bar, "Quitar", remove_cpu_rule, "neutral", 7, 4, 9).pack(side="left", padx=(0, 6))
+    make_btn(bar, tr("Aplicar", "Apply"), lambda: apply_cpu_rule(False), "neutral", 7, 4, 9).pack(side="left", padx=(0, 3))
+    make_btn(bar, tr("Guardar", "Save"), lambda: apply_cpu_rule(True), "neutral", 7, 4, 9).pack(side="left", padx=(0, 3))
+    make_btn(bar, tr("Quitar", "Remove"), remove_cpu_rule, "neutral", 7, 4, 9).pack(side="left", padx=(0, 6))
     tk.Frame(bar, bg=BORDER, width=1).pack(side="left", fill="y", padx=4, pady=2)
-    tk.Label(bar, text="Buscar", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(4, 4))
+    tk.Label(bar, text=tr("Buscar", "Search"), bg=SURFACE, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(4, 4))
     tk.Entry(bar, textvariable=search_var, bg=BG, fg=TEXT, insertbackground=TEXT, relief="flat", width=16, font=("Segoe UI", 9), highlightbackground=BORDER, highlightthickness=1).pack(side="left", ipady=3)
-    make_btn(bar, "Cerrar proceso", kill_fn, "danger", 9, 4, 9).pack(side="right")
+    make_btn(bar, tr("Cerrar proceso", "End process"), kill_fn, "danger", 9, 4, 9).pack(side="right")
     if not etw_ok:
-        tk.Label(bar, text="Red TCP: Admin", bg="#241D12", fg=WARN, font=("Segoe UI", 8, "bold"), padx=6, pady=3).pack(side="right", padx=(0, 6))
+        tk.Label(bar, text=tr("Red TCP: Admin", "TCP Net: Admin"), bg="#241D12", fg=WARN, font=("Segoe UI", 8, "bold"), padx=6, pady=3).pack(side="right", padx=(0, 6))
 
 
 def _bind_perf_context_menu(tv, root, state, base_dir, status_bar, kill_fn):
@@ -719,7 +725,7 @@ def _bind_perf_context_menu(tv, root, state, base_dir, status_bar, kill_fn):
         r = state["row_map"][sel[0]]
         name = r.get("base_name", r["proc"])
         if _is_protected_name(name):
-            messagebox.showwarning("Proceso protegido", f"'{name}' es crítico del sistema y no se puede suspender.")
+            messagebox.showwarning(tr("Proceso protegido", "Protected process"), tr(f"'{name}' es crítico del sistema y no se puede suspender.", f"'{name}' is a critical system process and cannot be suspended."))
             return
         pid = int(r.get("pid") or 0)
         if pid <= 4:
@@ -727,12 +733,18 @@ def _bind_perf_context_menu(tv, root, state, base_dir, status_bar, kill_fn):
         if suspend_or_resume_process(pid, suspend=suspend):
             if suspend:
                 state["suspended_pids"].add(pid)
-                status_bar.finish(True, f"Suspendido: {name} (PID {pid})")
+                status_bar.finish(True, tr(f"Suspendido: {name} (PID {pid})", f"Suspended: {name} (PID {pid})"))
             else:
                 state["suspended_pids"].discard(pid)
-                status_bar.finish(True, f"Reanudado: {name} (PID {pid})")
+                status_bar.finish(True, tr(f"Reanudado: {name} (PID {pid})", f"Resumed: {name} (PID {pid})"))
         else:
-            status_bar.finish(False, f"No se pudo {'suspender' if suspend else 'reanudar'} {name} (requiere Admin)")
+            status_bar.finish(
+                False,
+                tr(
+                    f"No se pudo {'suspender' if suspend else 'reanudar'} {name} (requiere Admin)",
+                    f"Could not {'suspend' if suspend else 'resume'} {name} (requires Admin)",
+                ),
+            )
 
     def firewall_toggle(direction, block=True):
         sel = tv.selection()
@@ -742,7 +754,7 @@ def _bind_perf_context_menu(tv, root, state, base_dir, status_bar, kill_fn):
         pname = r.get("base_name", r["proc"])
         ps, title, err = _build_fw_command(pname, r["exe"], direction, block)
         if err:
-            messagebox.showwarning("Ruta no disponible", err)
+            messagebox.showwarning(tr("Ruta no disponible", "Path unavailable"), err)
             return
         status_bar.start(title)
 
@@ -763,25 +775,25 @@ def _bind_perf_context_menu(tv, root, state, base_dir, status_bar, kill_fn):
         is_susp = pid in state["suspended_pids"]
         out_blk, in_blk = pl in state["fw_out"], pl in state["fw_in"]
         m = tk.Menu(root, tearoff=0, bg=SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground="#FFFFFF")
-        m.add_command(label="Inspeccionar proceso…", command=inspect_selected)
+        m.add_command(label=tr("Inspeccionar proceso…", "Inspect process…"), command=inspect_selected)
         if pid > 4 and not _is_protected_name(pl):
             m.add_command(
-                label="Reanudar proceso" if is_susp else "Suspender proceso",
+                label=tr("Reanudar proceso", "Resume process") if is_susp else tr("Suspender proceso", "Suspend process"),
                 command=lambda: suspend_toggle(suspend=not is_susp),
             )
         m.add_separator()
         m.add_command(
-            label="Permitir enviar datos (Quitar bloqueo)" if out_blk else "Prohibir enviar datos (Firewall)",
+            label=tr("Permitir enviar datos (Quitar bloqueo)", "Allow outbound (Remove block)") if out_blk else tr("Prohibir enviar datos (Firewall)", "Block outbound (Firewall)"),
             command=lambda: firewall_toggle("out", not out_blk),
         )
         m.add_command(
-            label="Permitir recibir datos (Quitar bloqueo)" if in_blk else "Prohibir recibir datos (Firewall)",
+            label=tr("Permitir recibir datos (Quitar bloqueo)", "Allow inbound (Remove block)") if in_blk else tr("Prohibir recibir datos (Firewall)", "Block inbound (Firewall)"),
             command=lambda: firewall_toggle("in", not in_blk),
         )
         if out_blk or in_blk:
-            m.add_command(label="Quitar todos los bloqueos Firewall", command=lambda: firewall_toggle("both", False))
+            m.add_command(label=tr("Quitar todos los bloqueos Firewall", "Remove all Firewall blocks"), command=lambda: firewall_toggle("both", False))
         m.add_separator()
-        m.add_command(label="Cerrar proceso", command=kill_fn)
+        m.add_command(label=tr("Cerrar proceso", "End process"), command=kill_fn)
         try:
             m.tk_popup(ev.x_root, ev.y_root)
         finally:
@@ -794,24 +806,24 @@ def _bind_perf_context_menu(tv, root, state, base_dir, status_bar, kill_fn):
 def _kill_selected_proc(tv, state, base_dir, root, status_bar):
     sel = tv.selection()
     if not sel or sel[0] not in state["row_map"]:
-        messagebox.showinfo("Sin selección", "Selecciona un proceso de la lista.")
+        messagebox.showinfo(tr("Sin selección", "No selection"), tr("Selecciona un proceso de la lista.", "Select a process from the list."))
         return
     r = state["row_map"][sel[0]]
     name = r.get("base_name", r["proc"])
     if _is_protected_name(name):
-        messagebox.showwarning("Proceso protegido", f"'{name}' es crítico del sistema y no debe cerrarse.")
+        messagebox.showwarning(tr("Proceso protegido", "Protected process"), tr(f"'{name}' es crítico del sistema y no debe cerrarse.", f"'{name}' is a critical system process and must not be terminated."))
         return
     if state["view_mode"] == "tree" and r["pid"] > 4:
-        if not messagebox.askyesno("Cerrar proceso", f"¿Cerrar '{name}' (PID {r['pid']})?"):
+        if not messagebox.askyesno(tr("Cerrar proceso", "End process"), tr(f"¿Cerrar '{name}' (PID {r['pid']})?", f"End '{name}' (PID {r['pid']})?")):
             return
-        status_bar.start(f"Cerrando {name} (PID {r['pid']})")
+        status_bar.start(tr(f"Cerrando {name} (PID {r['pid']})", f"Ending {name} (PID {r['pid']})"))
         ps = f"taskkill.exe /F /PID {r['pid']} /T 2>$null | Out-Null; Write-Output '[OK] Cerrado PID {r['pid']}'"
     else:
-        if not messagebox.askyesno("Cerrar proceso", f"¿Cerrar todas las instancias de '{name}.exe'?"):
+        if not messagebox.askyesno(tr("Cerrar proceso", "End process"), tr(f"¿Cerrar todas las instancias de '{name}.exe'?", f"End all instances of '{name}.exe'?")):
             return
-        status_bar.start(f"Cerrando {name}.exe")
+        status_bar.start(tr(f"Cerrando {name}.exe", f"Ending {name}.exe"))
         ps = f"taskkill.exe /F /IM '{name}.exe' /T 2>$null | Out-Null; Write-Output '[OK] Cerrado: {name}.exe'"
-    run_ps_elevated(ps, visible=False, cwd=base_dir, on_done=lambda ok, _l: root.after(0, lambda: status_bar.finish(ok, f"{name} cerrado" if ok else "No se pudo cerrar")))
+    run_ps_elevated(ps, visible=False, cwd=base_dir, on_done=lambda ok, _l: root.after(0, lambda: status_bar.finish(ok, tr(f"{name} cerrado", f"{name} ended") if ok else tr("No se pudo cerrar", "Could not end process"))))
 
 
 def _run_engine_tick(ctx):
@@ -874,9 +886,9 @@ def build_performance_tab(parent, root, base_dir, status_bar, is_tab_active, on_
     search_var = tk.StringVar()
 
     def update_headings():
-        tv.heading("#0", text="Proceso" + ((" ▼" if state["sort_desc"] else " ▲") if (state["sort_col"] == "proc" and state["view_mode"] == "grouped") else ""))
+        tv.heading("#0", text=tr("Proceso", "Process") + ((" ▼" if state["sort_desc"] else " ▲") if (state["sort_col"] == "proc" and state["view_mode"] == "grouped") else ""))
         for cid, h, *_ in _COL_DEFS:
-            tv.heading(cid, text=h + ((" ▼" if state["sort_desc"] else " ▲") if (state["sort_col"] == cid and state["view_mode"] == "grouped") else ""))
+            tv.heading(cid, text=tr(h[0], h[1]) + ((" ▼" if state["sort_desc"] else " ▲") if (state["sort_col"] == cid and state["view_mode"] == "grouped") else ""))
 
     def sort_by(col):
         if state["view_mode"] == "tree":
@@ -889,7 +901,7 @@ def build_performance_tab(parent, root, base_dir, status_bar, is_tab_active, on_
     def toggle_view():
         state["view_mode"] = "tree" if state["view_mode"] == "grouped" else "grouped"
         state["mode_changed"] = True
-        state["btn_view"].config(text="Vista: Árbol (PID)" if state["view_mode"] == "tree" else "Vista: Agrupado")
+        state["btn_view"].config(text=tr("Vista: Árbol (PID)", "View: Tree (PID)") if state["view_mode"] == "tree" else tr("Vista: Agrupado", "View: Grouped"))
         update_headings()
         _render_perf_rows(tv, parent, state["last_rows"], state, search_var, resort=True)
 
