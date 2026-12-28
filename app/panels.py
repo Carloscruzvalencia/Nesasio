@@ -519,7 +519,8 @@ def show_help_guide(root):
         "   Usa 'Compartir GitHub' para aportar voluntariamente servicios/tareas sanitizados.\n\n"
         "4. Pestañas\n"
         "   • Rendimiento: vista Agrupado/Árbol (PID), Red ETW, Disco E/S, Inspector y DLLs.\n"
-        "   • Auditoría: vigilancia y control en vivo de servicios, tareas y políticas con escudo [SYSTEM].",
+        "   • Auditoría: vigilancia y control en vivo, Escaneo total (fuerza bruta), escudo [SYSTEM].\n"
+        "   • Tareas: metadatos completos, triggers, firmas Authenticode/.cat, TaskCache y XML.",
         "1. What this application does\n"
         "   Monitors Windows services, drivers, processes, scheduled tasks, and policies in real time.\n"
         "   Stores the first-seen date of each task/service to spot recent changes.\n\n"
@@ -533,7 +534,8 @@ def show_help_guide(root):
         "   Use 'Share GitHub' to voluntarily contribute sanitized entries.\n\n"
         "4. Tabs\n"
         "   • Performance: Grouped/Tree (PID) view, ETW Network, Disk I/O, Inspector, and DLL finder.\n"
-        "   • Audit: live monitoring and control of services, tasks, and policies with [SYSTEM] shield.",
+        "   • Audit: live monitoring, brute-force Deep scan, and [SYSTEM] shield.\n"
+        "   • Tasks: full metadata, triggers, Authenticode/.cat signatures, TaskCache & XML Inspector.",
     )
     txt = tk.Text(win, bg=SURFACE, fg=TEXT, font=("Segoe UI", 9), relief="flat", wrap="word", padx=14, pady=12)
     txt.pack(fill="both", expand=True, padx=16, pady=(0, 16))

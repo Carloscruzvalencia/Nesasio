@@ -10,6 +10,28 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [
 
 ---
 
+## [2.3.0] — 2026-12-28
+
+### Añadido
+- **Nueva pestaña `Tareas`** (`app/tasks_engine.py`, `app/tasks_panel.py`):
+  - Metadatos completos de cada tarea programada: carpeta, estado, autor/cuenta/`Highest`, fecha de creación (XML), desencadenadores legibles, próxima/última ejecución, resultado traducido (`0x0`, `0x80070005`, etc.), acción exacta, ruta ejecutable resuelta y firma digital Authenticode + catálogos `.cat`.
+  - Cruce forense con `TaskCache\Tree` (detecta tareas ocultas sin valor `SD` — técnica Tarrask) y XMLs huérfanos en `C:\Windows\System32\Tasks`.
+  - Filtros por carpeta real, terceros (no Microsoft), ocultas/anomalías, sin firma/ausentes, privilegio `Highest` y blindadas `[SYSTEM]`.
+  - **Inspector / XML** completo (copiable + botón *Abrir ubicación*) y acciones seguras (`Ejecutar`, `Habilitar`, `Deshabilitar`, `Eliminar` con backup XML automático + confirmación escrita `CONFIRMAR`/`CONFIRM`).
+- **Descubrimiento por fuerza bruta (`Escaneo total`)** (`app/brute_discovery.py`):
+  - Cruza SCM (`EnumServicesStatusExW`) vs. Registro directo (`HKLM\SYSTEM\CurrentControlSet\Services\*`) distinguiendo plantillas per-user (`Type & 0x40`) de servicios/drivers ocultos de SCM.
+  - Escanea `Run`/`RunOnce`/`RunOnceEx`/`Policies` (`HKLM`+`HKCU`, `x64`+`WOW6432Node`), carpetas de Inicio, `IFEO\*\Debugger`, `AppInit_DLLs`, `Winlogon`, `BootExecute`, `LSA Packages` (blindados `[SYSTEM]`) y suscripciones permanentes WMI (`root\subscription`).
+  - Nuevos filtros en Auditoría: *Persistencia / Ocultos (ASEP)* y *Solo ocultos / anomalías*.
+
+### Corregido
+- Salida UTF-8 explícita (`[Console]::OutputEncoding = [System.Text.Encoding]::UTF8` + `encoding="utf-8", errors="replace"`) en consultas PowerShell/`schtasks` para evitar `UnicodeDecodeError` en Windows PowerShell 5.1.
+- Comparación insensible a mayúsculas en `Winlogon` (`Userinit` / `Shell`) eliminando falsos positivos.
+
+### Tests
+- Suite ampliada a **39 pruebas** (`test_brute_discovery.py`, `test_tasks_engine.py`), verificadas en Python 3.11.9 y Python 3.14.10.
+
+---
+
 ## [2.2.0] — 2026-12-28
 
 ### Cambiado
