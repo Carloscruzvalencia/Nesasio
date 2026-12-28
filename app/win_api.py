@@ -185,13 +185,40 @@ shell32.ShellExecuteW.restype = ctypes.c_void_p
 
 
 def require_admin_or_relaunch(script_path):
-    """Obliga a ejecutar Nesasio como Administrador (salvo en pruebas headless con NESASIO_NO_ELEVATE=1)."""
-    if is_admin() or os.environ.get("NESASIO_NO_ELEVATE") == "1":
+    """Obliga a ejecutar Nesasio SIEMPRE como Administrador (salvo NESASIO_NO_ELEVATE=1 para tests headless).
+
+    Si el usuario cancela el UAC o la elevación falla, muestra aviso en su idioma y devuelve False
+    para que la aplicación NO se ejecute sin privilegios de Administrador.
+    """
+    if is_admin():
         enable_debug_privilege()
         return True
-    params = f'-B "{os.path.abspath(script_path)}"'
-    rc = shell32.ShellExecuteW(None, "runas", sys.executable, params, os.path.dirname(os.path.abspath(script_path)), 1)
-    return (rc or 0) <= 32
+    if os.environ.get("NESASIO_NO_ELEVATE") == "1":
+        return True
+    abs_script = os.path.abspath(script_path)
+    extra_args = " ".join(f'"{a}"' if " " in a else a for a in sys.argv[1:])
+    params = f'-B "{abs_script}"' + (f" {extra_args}" if extra_args else "")
+    rc = shell32.ShellExecuteW(None, "runas", sys.executable, params, os.path.dirname(abs_script), 1)
+    if (rc or 0) <= 32:
+        try:
+            import tkinter as _tk
+            from tkinter import messagebox as _mb
+            from i18n import tr as _tr
+            _r = _tk.Tk()
+            _r.withdraw()
+            _mb.showerror(
+                _tr("Permisos de Administrador requeridos", "Administrator Privileges Required"),
+                _tr(
+                    "Nesasio debe ejecutarse SIEMPRE como Administrador.\n\n"
+                    "Se canceló o rechazó la solicitud de UAC. La aplicación se cerrará.",
+                    "Nesasio MUST ALWAYS run as Administrator.\n\n"
+                    "The UAC elevation prompt was cancelled or denied. The application will exit.",
+                ),
+            )
+            _r.destroy()
+        except Exception as exc:
+            _LOG.debug("UAC error dialog skipped: %s", exc)
+    return False
 
 
 def get_system_processes_extended():

@@ -18,16 +18,13 @@
 [![Privacy](assets/badges/privacy.svg)](PRIVACY.md)
 [![License](assets/badges/license.svg)](LICENSE)
 [![Cost](assets/badges/cost.svg)](LICENSE)
-
-<br/>
-
-> **Nesasio** is a lightweight, native, 100% local Windows 10/11 tool specialized in inspecting running Windows services and scheduled tasks in real time and removing telemetry, background processes, and bloatware — with zero external dependencies and no opaque binaries.
+[![Built with Gemini · Antigravity](assets/badges/built-with.svg)](#)
 
 </div>
 
 > [!CAUTION]
 > **DANGER: THIS APP CAN DAMAGE AND DISABLE YOUR DEVICE. USE IT AT YOUR OWN RISK.**
-> Nesasio modifies Windows services, Registry keys, scheduled tasks, Firewall rules, and processes. Misuse can make your PC unbootable (`INACCESSIBLE_BOOT_DEVICE` `0x7B`), break Microsoft Store / VS Code or Antigravity terminals (`0xC0EA0001`), or cause data loss. **Create a full backup and a System Restore Point before changing anything.**
+> Nesasio modifies Windows services, Registry keys, scheduled tasks, Firewall rules, drivers, and processes. Misuse can **damage the kernel, corrupt the boot chain, render the operating system unusable, or cause data loss**. **Create a full backup and a System Restore Point before changing anything.**
 
 ---
 
@@ -90,13 +87,13 @@ python -B app\auditor_gui.py
 
 ## Changelog
 
-See the full release history in **[CHANGELOG.md](CHANGELOG.md)** (`v1.0.0` → `v2.0.0`).
+See the full release history in **[CHANGELOG.md](CHANGELOG.md)** (`v1.0.0` → `v2.1.0`).
 
 ---
 
 ## Privacy, Disclaimer & License
 
 - **Privacy & Honesty ([PRIVACY.md](PRIVACY.md))**: 100% local execution, zero telemetry, zero analytics, and **zero user data extracted or used for AI training**.
-- **EULA & Disclaimer ([EULA.md](EULA.md) · [DISCLAIMER.md](DISCLAIMER.md))**: this tool modifies Windows services, Registry keys, scheduled tasks, Firewall rules, and processes at your own risk. Always create a full backup and a System Restore Point before applying changes.
+- **EULA & Disclaimer ([EULA.md](EULA.md) · [DISCLAIMER.md](DISCLAIMER.md))**: explicit clickwrap acceptance, typed confirmation (`CONFIRM`) for destructive actions, and automatic local `.reg` backups in `app/backups/`. Liability limited to the maximum extent permitted by applicable law (preserving willful misconduct, gross negligence, and mandatory statutory consumer rights). Always create a full backup and a System Restore Point before applying changes.
 - **Security ([SECURITY.md](SECURITY.md))**: GitHub Private Vulnerability Reporting enabled, or contact [a2carcruzinfo@gmail.com](mailto:a2carcruzinfo@gmail.com).
 - **License**: free and open-source under the **MIT License** ([LICENSE](LICENSE)).

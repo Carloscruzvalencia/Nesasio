@@ -8,16 +8,30 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [
 
 ## [Unreleased]
 
+---
+
+## [2.1.0] — 2026-12-28
+
 ### Añadido
+- **Seguridad por diseño y cumplimiento legal España / UE** (`app/safety_guard.py`, `EULA.md`, `DISCLAIMER.md`):
+  - **Confirmación escrita (`CONFIRMAR` / `CONFIRM`)** con aviso contextual y acceso directo a *Punto de restauración* en acciones destructivas o críticas: eliminar servicios/Registro, ejecutar `optimize_system.ps1`, forzar borrado `.cip`, deshabilitar `>= 5` servicios en lote, tweaks `CAUTION` y desinstalación de `>= 3` apps o paquetes críticos (Edge / OneDrive).
+  - **Copias de seguridad locales automáticas `.reg` + `manifest.json`** en `app/backups/` (retención de 30 backups, ignorado en `.gitignore`) antes de modificar servicios o políticas críticas.
+  - **Validación estricta de entradas** (`is_safe_service_name`, `is_safe_reg_path`) y re-consentimiento *clickwrap* real (`terms_accepted_v4`, casilla vacía por defecto).
+  - **Limitación de responsabilidad conforme a TRLGDCU / LCGC / Código Civil**: cláusula de salvaguarda que excluye daños indirectos/lucro cesante sin limitar dolo, negligencia grave, daños personales, muerte ni derechos irrenunciables del consumidor.
+- **Detección automática de idioma (`es` / `en`)** (`app/i18n.py`): detecta el idioma real de la interfaz de Windows (`GetUserDefaultUILanguage()`), con override opcional `NESASIO_LANG`, localizando el aviso legal/EULA, privacidad, barra de estado, filtros, menús contextuales, diálogos de blindaje `[SYSTEM]`, Inspector de Procesos y buscador de DLLs.
+- **UAC obligatorio en cada inicio**: `Nesasio.bat` fuerza elevación con `Start-Process -Verb RunAs` y `require_admin_or_relaunch()` cierra la app con error localizado si se cancela el UAC (corregido el fallo que permitía continuar sin Administrador).
 - **Blindaje `[SYSTEM]` para drivers y hardware crítico** (`app/shield_rules.py`): mantiene visibles todos los drivers de kernel, sistema de archivos (`Type` 1/2/8), arranque (`Start` 0/1), binarios `.sys`, procesos PPL/Defender y coincidencias por diccionario de hardware crítico (disco/NVMe/RAM/kernel/CPU/placa/USB/GPU/red/seguridad), con icono PNG **escudo rojo `SYSTEM`**, banner de aviso, detalle técnico y exclusión automática en acciones por lote, menú contextual, Guardián y *Siempre detener*.
 - **Progreso real en lote y cancelación**: `GlobalStatusBar` funcional (`app/panels.py`) con spinner, barra de progreso, cronómetro, botón *Cancelar* y ventana *Registro* en vivo; ejecución streaming y cancelable en `run_ps_elevated`; helpers `Stop-NesasioService` / `Start-NesasioService` con timeout acotado.
 - **Monitor de Rendimiento estilo Process Explorer** (`app/proc_inspect.py`, `app/perf_dialogs.py`, `app/performance_panel.py`): vista *Agrupado ↔ Árbol (PID)*, doble columna de RAM (`Priv. MB` y `WS MB`), `System Idle Process` e `Interrupts & DPCs`, iconos nativos `16×16`, `FileDescription` y `CompanyName`, coloreado semántico por tipo (Servicio, Usuario, UWP/AppContainer, Kernel/PPL, Suspendido), precisión CPU `< 0.01%`, *Inspector de proceso* (cmdline, firma Authenticode + catálogos `.cat`, servicios y DLLs), *Suspender/Reanudar* y *Buscar DLL*.
-- **Advertencias reales de impacto** en `app/catalogs.py` (`INACCESSIBLE_BOOT_DEVICE 0x7B`, `0xC0EA0001` en Store/Xbox/VS Code/Antigravity terminal, `RstMwService 7023`) y detección `ACTIVO (IFEO pendiente)` en Auditoría.
-- **Aviso legal y de riesgo reforzado (`terms_accepted_v2`)**: banner crítico con ejemplos de daños reales, recomendación explícita de copia de seguridad y botón directo *Crear punto de restauración…*.
+- **Identidad visual y avisos críticos serios**: emblema calavera ASCII con marco rojo, badge local `Built with | Gemini · Antigravity` (`assets/badges/built-with.svg`) y banners centrados en kernel, cadena de arranque y pérdida de datos.
 
 ### Corregido
 - Compatibilidad con **Python 3.11** en `app/win_api.py` (extraída expresión con `\` fuera del f-string).
 - Eliminada contención de `self.lock` en `app/auditor_gui.py` durante acciones/escaneos, preservando selección múltiple y scroll al refrescar.
+- Corregido el bug invertido de elevación UAC en `app/win_api.py` y el valor del filtro automático en inglés tras descubrir servicios/tareas.
+
+### Tests
+- Suite ampliada a **32 pruebas** (`test_i18n_and_uac.py`, `test_safety_guard.py`, `test_shield_rules.py`, `test_batch_and_feedback.py`, `test_proc_inspect_and_tree.py`, `test_discovery_and_share.py`, `test_metrics_live.py`), verificadas en Python 3.11.9 y 3.14.10.
 
 ---
 

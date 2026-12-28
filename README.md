@@ -18,16 +18,13 @@
 [![Privacy](assets/badges/privacy.svg)](PRIVACY.md)
 [![License](assets/badges/license.svg)](LICENSE)
 [![Cost](assets/badges/cost.svg)](LICENSE)
-
-<br/>
-
-> **Nesasio** es una herramienta nativa, ligera y 100 % local especializada en revisar servicios y tareas en ejecución de Windows 10/11 en tiempo real y eliminar telemetría, procesos en segundo plano y bloatware sin dependencias externas ni binarios opacos.
+[![Built with Gemini · Antigravity](assets/badges/built-with.svg)](#)
 
 </div>
 
 > [!CAUTION]
 > **PELIGRO: ESTA APP PUEDE DAÑAR E INHABILITAR TU DISPOSITIVO. ÚSALA BAJO TU PROPIO RIESGO.**
-> Nesasio modifica servicios, Registro, tareas programadas, Firewall y procesos de Windows. Un uso indebido puede dejar tu PC sin arrancar (`INACCESSIBLE_BOOT_DEVICE` `0x7B`), romper la Microsoft Store / terminal de VS Code o Antigravity (`0xC0EA0001`), o causar pérdida de datos. **Haz una copia de seguridad y crea un punto de restauración antes de tocar nada.**
+> Nesasio modifica servicios, Registro, tareas programadas, Firewall, controladores y procesos de Windows. Un uso indebido puede **dañar el kernel, corromper la cadena de arranque, dejar el sistema operativo inutilizable o provocar pérdida de datos**. **Haz una copia de seguridad completa y crea un punto de restauración antes de tocar nada.**
 
 ---
 
@@ -90,13 +87,13 @@ python -B app\auditor_gui.py
 
 ## Historial de Cambios (Changelog)
 
-Consulta la lista completa de mejoras y versiones en **[CHANGELOG.md](CHANGELOG.md)** (`v1.0.0` → `v2.0.0`).
+Consulta la lista completa de mejoras y versiones en **[CHANGELOG.md](CHANGELOG.md)** (`v1.0.0` → `v2.1.0`).
 
 ---
 
 ## Privacidad, Responsabilidad y Licencia
 
 - **Privacidad y Honestidad ([PRIVACY.md](PRIVACY.md))**: ejecución 100 % local, cero telemetría, cero analítica y **cero extracción o uso de datos para entrenar modelos de IA**.
-- **Relevo y EULA ([EULA.md](EULA.md) · [DISCLAIMER.md](DISCLAIMER.md))**: esta herramienta modifica servicios, Registro, tareas programadas, Firewall y procesos de Windows bajo tu exclusiva responsabilidad. Crea siempre una copia de seguridad y un punto de restauración antes de aplicar cambios.
+- **Relevo y EULA ([EULA.md](EULA.md) · [DISCLAIMER.md](DISCLAIMER.md))**: aceptación expresa (*clickwrap*), confirmaciones escritas (`CONFIRMAR`) en acciones destructivas y backups locales automáticos `.reg` en `app/backups/`. Limitación de responsabilidad en la máxima medida permitida por la ley aplicable (sin excluir dolo, negligencia grave ni derechos irrenunciables del consumidor). Crea siempre una copia de seguridad y un punto de restauración antes de aplicar cambios.
 - **Seguridad ([SECURITY.md](SECURITY.md))**: reporte privado habilitado en GitHub y contacto directo en [a2carcruzinfo@gmail.com](mailto:a2carcruzinfo@gmail.com).
 - **Licencia**: software libre bajo **Licencia MIT** ([LICENSE](LICENSE)).

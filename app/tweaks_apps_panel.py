@@ -11,6 +11,7 @@ from catalogs import (
     check_tweak_applied,
     is_appx_installed,
 )
+from i18n import tr
 from panels import (
     ACCENT,
     BG,
@@ -27,6 +28,7 @@ from panels import (
     make_btn,
     make_scrollable,
 )
+from safety_guard import confirm_typed_action
 from win_api import is_admin, query_installed_appx, run_ps_elevated
 
 _REAPPLY_TASK = "NesasioPostUpdateReapply"
@@ -34,7 +36,7 @@ _CAUTION_IDS = {"remove_edge", "core_isolation", "remove_onedrive", "block_searc
 _UNWATCHED_IDS = {"remove_edge", "remove_onedrive", "ps7_default"}
 
 
-def _populate_tweak_rows(inner, guardian, run_cmd):
+def _populate_tweak_rows(inner, root, guardian, run_cmd):
     status_lbls, check_vars = {}, {}
     for idx, (tid, name, level, impact, cmd_apply, cmd_revert) in enumerate(TWEAKS_CATALOG):
         var = tk.BooleanVar(value=False)
@@ -64,7 +66,17 @@ def _populate_tweak_rows(inner, guardian, run_cmd):
         act_wrap.grid(row=idx, column=4, sticky="nsew")
 
         def _apply(t_id=tid, t_name=name, c=cmd_apply):
-            if t_id in _CAUTION_IDS and not messagebox.askyesno("Confirmar", f"¿Aplicar '{t_name}'?"):
+            if t_id in _CAUTION_IDS and not confirm_typed_action(
+                root,
+                tr(f"Confirmar tweak avanzado — {t_name}", f"Confirm advanced tweak — {t_name}"),
+                tr(f"Vas a aplicar un ajuste avanzado marcado como CAUTION:\n{t_name}", f"You are about to apply a CAUTION system tweak:\n{t_name}"),
+                tr(
+                    "Este cambio modifica o elimina componentes de Windows. Puede ser difícil de revertir "
+                    "y requerir reinicio o un Punto de restauración.",
+                    "This change modifies or removes Windows components. It may be difficult to revert "
+                    "and may require a reboot or a System Restore Point.",
+                ),
+            ):
                 return
             run_cmd(t_name, c, visible=(t_id in _UNWATCHED_IDS), on_after=lambda: guardian["on"] and guardian["watched"].add(t_id), needs_reboot=(t_id in REBOOT_TWEAKS))
 
@@ -171,7 +183,7 @@ def build_tweaks_tab(parent, root, base_dir, status_bar, append_log):
             on_progress=lambda ln: root.after(0, lambda: status_bar.update_detail(ln)),
         )
 
-    status_lbls, check_vars = _populate_tweak_rows(inner, guardian, run_cmd)
+    status_lbls, check_vars = _populate_tweak_rows(inner, root, guardian, run_cmd)
 
     def toggle_tweak_guardian():
         guardian["on"] = not guardian["on"]
@@ -195,8 +207,20 @@ def build_tweaks_tab(parent, root, base_dir, status_bar, append_log):
         if not chosen:
             messagebox.showinfo("Sin selección", "Marca al menos un tweak.")
             return
-        if not revert and any(tid in _CAUTION_IDS for tid, _, _ in chosen) and not messagebox.askyesno("Confirmar", f"¿Aplicar {len(chosen)} tweaks seleccionados (incluye opciones Caution)?"):
-            return
+        if not revert and any(tid in _CAUTION_IDS for tid, _, _ in chosen):
+            caution_names = ", ".join(n for tid, n, _ in chosen if tid in _CAUTION_IDS)
+            if not confirm_typed_action(
+                root,
+                tr(f"Aplicar {len(chosen)} tweaks (incluye CAUTION)", f"Apply {len(chosen)} tweaks (includes CAUTION)"),
+                tr(f"La selección incluye ajustes críticos: {caution_names}", f"Selection includes critical tweaks: {caution_names}"),
+                tr(
+                    "Los tweaks marcados como CAUTION modifican o eliminan componentes esenciales del sistema. "
+                    "Asegúrate de tener una copia de seguridad y un Punto de restauración antes de continuar.",
+                    "CAUTION tweaks modify or remove core OS components. "
+                    "Make sure you have a full backup and a System Restore Point before continuing.",
+                ),
+            ):
+                return
         for tid, _, _ in chosen:
             guardian["watched"].discard(tid) if revert else (guardian["on"] and tid not in _UNWATCHED_IDS and guardian["watched"].add(tid))
         verb = "Revirtiendo" if revert else "Aplicando"
@@ -314,7 +338,19 @@ def _build_appx_subtab(appx_tab, parent, root, base_dir, status_bar):
             messagebox.showinfo("Sin selección", "Marca al menos una aplicación.")
             return
         preview = ", ".join(e[0] for e in chosen[:10]) + ("..." if len(chosen) > 10 else "")
-        if not messagebox.askyesno("Confirmar", f"¿Desinstalar {len(chosen)} apps seleccionadas?\n{preview}"):
+        if len(chosen) >= 3 or any("onedrive" in e[0].lower() or "edge" in e[0].lower() for e in chosen):
+            if not confirm_typed_action(
+                root,
+                tr(f"Desinstalar {len(chosen)} aplicación(es)", f"Uninstall {len(chosen)} app(s)"),
+                tr(f"Se desinstalarán {len(chosen)} aplicaciones seleccionadas:\n{preview}", f"{len(chosen)} selected app(s) will be uninstalled:\n{preview}"),
+                tr(
+                    "La desinstalación de paquetes del sistema puede eliminar datos locales de esas apps "
+                    "y afectar funciones integradas de Windows.",
+                    "Uninstalling system packages may remove local app data and affect integrated Windows features.",
+                ),
+            ):
+                return
+        elif not messagebox.askyesno(tr("Confirmar", "Confirm"), tr(f"¿Desinstalar {len(chosen)} apps seleccionadas?\n{preview}", f"Uninstall {len(chosen)} selected app(s)?\n{preview}")):
             return
         status_bar.start(f"Desinstalando {len(chosen)} app(s)")
         run_ps_elevated("\n".join(_build_appx_uninstall_cmds(chosen)), visible=False, cwd=base_dir, on_done=lambda ok, _l: root.after(0, lambda: (status_bar.finish(ok, "Desinstalación completada" if ok else "Cancelado o con errores"), parent.winfo_exists() and scan_installed())), on_progress=lambda ln: root.after(0, lambda: status_bar.update_detail(ln)))
