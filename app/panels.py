@@ -43,21 +43,20 @@ PROTECTED_PROCS = {
     "lsass", "svchost", "dwm", "fontdrvhost", "winlogon", "sihost", "msmpeng",
 }
 
-REBOOT_TWEAKS = {
-    "core_isolation", "hags", "group_svchost", "fast_startup",
-    "hibernation", "mouse_accel", "menu_delay_zero", "block_searchhost",
-}
-
 
 def make_btn(parent, text, command, tone="neutral", padx=10, pady=5, font_size=9, state="normal"):
     bg, fg, abg = BTN_PALETTES.get(tone, BTN_PALETTES["neutral"])
+    is_dis = state == "disabled"
     return tk.Button(
         parent, text=text, command=command, state=state,
-        bg=bg, fg=fg, activebackground=abg, activeforeground="#FFFFFF",
+        bg="#1A1E26" if is_dis else bg,
+        fg=fg,
+        disabledforeground="#6B7280",
+        activebackground=abg, activeforeground="#FFFFFF",
         relief="flat", bd=0, highlightthickness=0,
         padx=padx, pady=pady,
         font=("Segoe UI", font_size, "bold" if tone == "primary" else "normal"),
-        cursor="hand2",
+        cursor="arrow" if is_dis else "hand2",
     )
 
 
@@ -419,20 +418,20 @@ def show_terms_gate(root, base_dir):
     tk.Label(
         warn_box,
         text=tr(
-            "Nesasio modifica configuraciones críticas de Windows con privilegios de Administrador y SYSTEM:\n"
-            "servicios, Registro, tareas programadas, Firewall, políticas de seguridad/HVCI y archivos.\n"
+            "Nesasio modifica configuraciones administrativas de Windows con privilegios de Administrador y SYSTEM:\n"
+            "servicios, Registro HKLM, tareas programadas, Firewall y políticas de integridad de código.\n"
             "Un uso indebido puede provocar FALLOS GRAVES DE ARRANQUE o dejar el equipo inutilizable:\n"
             "  • Pantallas azules, corrupción de arranque o pérdida de acceso al sistema operativo.\n"
             "  • Degradación o fallo de subsistemas esenciales (seguridad, red, servicios y almacenamiento).\n"
-            "  • Pérdida permanente de datos o posible anulación de la garantía del fabricante.\n\n"
+            "  • Pérdida de datos o posible anulación de la garantía del fabricante.\n\n"
             "NO CONTINÚES sin una COPIA DE SEGURIDAD completa en otro disco/nube y un PUNTO DE RESTAURACIÓN.\n"
             "El escudo [SYSTEM] reduce accidentes, pero NO garantiza cero fallos ni sustituye una copia de seguridad.",
-            "Nesasio modifies critical Windows settings with Administrator and SYSTEM privileges:\n"
-            "services, Registry keys, scheduled tasks, Firewall rules, security/HVCI policies, and files.\n"
+            "Nesasio modifies administrative Windows settings with Administrator and SYSTEM privileges:\n"
+            "services, HKLM Registry keys, scheduled tasks, Firewall rules, and code integrity policies.\n"
             "Misuse can cause CRITICAL BOOT FAILURES or render your device unusable:\n"
             "  • BSODs, boot failures, or complete loss of operating system access.\n"
             "  • Failure of core subsystems (security, networking, services, and storage).\n"
-            "  • Permanent data loss or voiding of the manufacturer warranty.\n\n"
+            "  • Data loss or voiding of the manufacturer warranty.\n\n"
             "DO NOT PROCEED without a FULL BACKUP on another drive/cloud and a SYSTEM RESTORE POINT.\n"
             "The [SYSTEM] shield helps prevent accidents, but does NOT guarantee zero risk or replace a backup.",
         ),
@@ -520,8 +519,7 @@ def show_help_guide(root):
         "   Usa 'Compartir GitHub' para aportar voluntariamente servicios/tareas sanitizados.\n\n"
         "4. Pestañas\n"
         "   • Rendimiento: vista Agrupado/Árbol (PID), Red ETW, Disco E/S, Inspector y DLLs.\n"
-        "   • Auditoría: vigilancia y control en vivo de servicios, tareas y políticas.\n"
-        "   • Tweaks y Apps: ajustes de sistema, desinstalador y actualizador Winget.",
+        "   • Auditoría: vigilancia y control en vivo de servicios, tareas y políticas con escudo [SYSTEM].",
         "1. What this application does\n"
         "   Monitors Windows services, drivers, processes, scheduled tasks, and policies in real time.\n"
         "   Stores the first-seen date of each task/service to spot recent changes.\n\n"
@@ -535,8 +533,7 @@ def show_help_guide(root):
         "   Use 'Share GitHub' to voluntarily contribute sanitized entries.\n\n"
         "4. Tabs\n"
         "   • Performance: Grouped/Tree (PID) view, ETW Network, Disk I/O, Inspector, and DLL finder.\n"
-        "   • Audit: live monitoring and control of services, tasks, and policies.\n"
-        "   • Tweaks & Apps: system tweaks, uninstaller, and Winget updater.",
+        "   • Audit: live monitoring and control of services, tasks, and policies with [SYSTEM] shield.",
     )
     txt = tk.Text(win, bg=SURFACE, fg=TEXT, font=("Segoe UI", 9), relief="flat", wrap="word", padx=14, pady=12)
     txt.pack(fill="both", expand=True, padx=16, pady=(0, 16))
@@ -651,21 +648,6 @@ def show_net_details(root):
         is_run, reg_start = details.get(name, (False, None))
         tag = "ok" if (is_run and reg_start == 2) else ("bad" if name in CRITICAL_NET_SERVICES else "warn")
         tv.insert("", "end", values=(name, "Running" if is_run else "Stopped", start_names.get(reg_start, str(reg_start or "N/A")), get_item_impact(name, "sys")), tags=(tag,))
-
-
-def open_cleaner_panel(root, base_dir, status_bar):
-    from cleaner_panel import open_cleaner_panel as _open
-    return _open(root, base_dir, status_bar)
-
-
-def build_tweaks_tab(parent, root, base_dir, status_bar, append_log):
-    from tweaks_apps_panel import build_tweaks_tab as _build
-    return _build(parent, root, base_dir, status_bar, append_log)
-
-
-def build_apps_tab(parent, root, base_dir, status_bar):
-    from tweaks_apps_panel import build_apps_tab as _build
-    return _build(parent, root, base_dir, status_bar)
 
 
 def open_share_catalog_panel(root, base_dir, build_payload_fn, cfg=None, save_cfg_fn=None):

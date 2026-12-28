@@ -25,7 +25,7 @@
 > [!CAUTION]
 > **PELIGRO: ESTA APP PUEDE DAÑAR E INHABILITAR TU DISPOSITIVO. ÚSALA BAJO TU PROPIO RIESGO.**
 > **Exclusivamente para mayores de 18 años, usuarios avanzados o administradores de sistemas.**
-> Nesasio modifica configuraciones críticas de Windows con privilegios de Administrador y `SYSTEM` (servicios, Registro, tareas programadas, Firewall, políticas de seguridad/HVCI y archivos). Un uso indebido puede provocar **fallos graves de arranque, dejar el sistema operativo inutilizable, provocar pérdida de datos o anular la garantía del fabricante**. **Haz una copia de seguridad completa y crea un punto de restauración antes de tocar nada.**
+> Nesasio se centra exclusivamente en **Rendimiento** (estilo Process Explorer) y **Auditoría** de servicios, tareas programadas, Firewall y políticas de integridad de código con privilegios de Administrador y `SYSTEM`. Un uso indebido puede provocar **fallos graves de arranque, dejar el sistema operativo inutilizable, provocar pérdida de datos o anular la garantía del fabricante**. **Haz una copia de seguridad completa y crea un punto de restauración antes de tocar nada.**
 
 ---
 
@@ -49,7 +49,7 @@ Rangos orientativos en Windows 10/11 estándar (**dependiendo de tu hardware y p
 | **RAM libre / CPU en reposo** | **+0,8 GB a +2,5 GB** de RAM libre · CPU en reposo de 3–8 % con picos a **0–1 % estable** |
 | **Identificadores (Handles)** | **−25 % a −45 %** menos carga de identificadores en el kernel |
 | **Diagnóstico de cambios recientes** | Detección inmediata (**24 h / 7 días**) de cualquier servicio o tarea nueva registrada tras instalar un programa |
-| **Arranque y espacio en disco** | Arranque **15 % a 35 % más rápido** · **2 GB a 20+ GB** recuperables (temporales, WinSxS, archivos grandes y duplicados SHA-256) |
+| **Arranque y carga en segundo plano** | Enfoque láser en **2 pestañas**: **Rendimiento** (ETW, Disco E/S, Inspector, DLLs) y **Auditoría** (servicios/tareas con escudo `[SYSTEM]`, backups `.reg` y trazabilidad local) |
 
 ---
 
@@ -61,9 +61,9 @@ Rangos orientativos en Windows 10/11 estándar (**dependiendo de tu hardware y p
 | **Persistencia de descubrimientos con fecha exacta de alta y filtros *Nuevos (24h / 7 días)*** | Sí | No |
 | **Eliminación de telemetría + Doble Modo Guardián en vivo (Servicios/Procesos + Tweaks) y Post-Update (`SYSTEM`)** | Sí | No |
 | **Bloqueo per-user (`_xxxxx`), limpieza de `TriggerInfo`, IFEO y *Siempre detener (Auto-Kill)*** | Sí | No |
-| **Monitor en vivo + Bandeja del sistema nativa (Red TCP/UDP vía ETW, velocidad física `GetIfTable2`, Disco E/S, Handles, CPU/GPU/RAM)** | Sí | De pago / Parcial |
+| **Monitor en vivo + Inspector estilo Process Explorer (Red TCP/UDP vía ETW, velocidad física `GetIfTable2`, Disco E/S, Handles, firmas `.cat`, árbol PID y buscador DLL)** | Sí | De pago / Parcial |
 | **Bloqueo de envío/recepción en Windows Firewall en 1 clic, afinidad/prioridad CPU y rescate de `explorer.exe`** | Sí | Parcial |
-| **Desinstalador Appx/OneDrive/Win32 con limpieza de restos, Actualizador Winget y limpieza profunda (auto/SHA-256/WinSxS)** | Sí | Parcial / De pago |
+| **Escudo `[SYSTEM]`, backups `.reg` automáticos, confirmaciones `CONFIRMAR`, registro `audit_trail.jsonl` y guía `RECOVERY.md`** | Sí | No |
 | **Aporte voluntario y sanitizado de servicios/tareas a GitHub (catálogo comunitario sin datos privados)** | Sí | No |
 | **Código abierto 100 % local, cero dependencias `pip`, sin telemetría y verificación `SHA256SUMS.txt`** | Sí | No |
 
@@ -72,7 +72,7 @@ Rangos orientativos en Windows 10/11 estándar (**dependiendo de tu hardware y p
 ## Instalación y Uso Rápido
 
 - **Requisitos**: Windows 10/11 (64 bits) y **Python 3.10+** en el `PATH` (cero paquetes `pip` externos). Requiere **Administrador (UAC)** porque Windows lo exige para gestionar servicios, Registro `HKLM`, Firewall y ETW.
-- **Descarga directa**: baja **`Nesasio-v2.1.1.zip`** desde [**Releases (v2.1.1)**](https://github.com/Carloscruzvalencia/Nesasio/releases/latest), verifica `SHA256SUMS.txt`, descomprime y haz doble clic en **`Nesasio.bat`**.
+- **Descarga directa**: baja **`Nesasio-v2.2.0.zip`** desde [**Releases (v2.2.0)**](https://github.com/Carloscruzvalencia/Nesasio/releases/latest), verifica `SHA256SUMS.txt`, descomprime y haz doble clic en **`Nesasio.bat`**.
 
 ```cmd
 :: Lanzamiento silencioso (sin consola)
@@ -88,7 +88,7 @@ python -B app\auditor_gui.py
 
 ## Historial de Cambios (Changelog)
 
-Consulta la lista completa de mejoras y versiones en **[CHANGELOG.md](CHANGELOG.md)** (`v1.0.0` → `v2.1.1`).
+Consulta la lista completa de mejoras y versiones en **[CHANGELOG.md](CHANGELOG.md)** (`v1.0.0` → `v2.2.0`).
 
 ---
 

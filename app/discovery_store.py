@@ -173,30 +173,18 @@ class DiscoveryStore:
 
 
 def format_discovery_age(entry, now_ts=None):
-    """Formatea la fecha/antigüedad de descubrimiento en texto breve y claro para la tabla."""
+    """Formatea la fecha y hora fija de descubrimiento (sin recalcular 'Hace Xm/Xh')."""
     if not entry or not entry.get("first_seen_ts"):
         return "-"
     now = float(time.time() if now_ts is None else now_ts)
     first_ts = float(entry["first_seen_ts"])
     delta = max(0.0, now - first_ts)
     lt = time.localtime(first_ts)
-    mmdd = time.strftime("%m-%d", lt)
-    hhmm = time.strftime("%H:%M", lt)
-    ymd = time.strftime("%Y-%m-%d", lt)
+    stamp = time.strftime("%d/%m/%Y %H:%M", lt)
 
     is_base = bool(entry.get("baseline", False))
-    prefix = "Base · " if is_base else ("NUEVO · " if delta < 86400 * 7 else "")
-
-    if delta < 3600:
-        mins = max(1, int(delta // 60))
-        return f"{prefix}Hace {mins}m ({hhmm})"
-    if delta < 86400:
-        hrs = int(delta // 3600)
-        return f"{prefix}Hace {hrs}h ({mmdd} {hhmm})"
-    if delta < 86400 * 30:
-        days = int(delta // 86400)
-        return f"{prefix}Hace {days}d ({mmdd})"
-    return f"{prefix}{ymd}"
+    prefix = "" if is_base else ("NUEVO · " if delta < 86400 * 7 else "")
+    return f"{prefix}{stamp}"
 
 
 def _collect_private_tokens(extra_tokens=None):

@@ -11,7 +11,7 @@
    Intended **exclusively for advanced users and system administrators aged 18 or older** (or legal majority). Not for minors or general/non-technical users. Documentation and README files describe technical features only and do not represent a promise of risk-free or universally compatible operation.
 
 3. **MANUFACTURER WARRANTY & SYSTEM RISK (GARANTÍA DEL FABRICANTE Y RIESGOS)**
-   Nesasio modifies critical Windows configurations with Administrator and `SYSTEM` privileges (services, Registry keys, scheduled tasks, Firewall rules, security/HVCI policies, and files). Misuse can cause **critical boot failures (BSOD), loss of OS access, failure of core subsystems, or data loss**, and may **void the official manufacturer warranty** on your computer or hardware components.
+   Nesasio focuses strictly on **Performance** monitoring and **Audit** of Windows services, scheduled tasks, Firewall rules, and code integrity policies with Administrator and `SYSTEM` privileges (no app uninstallers, bulk file cleaners, or HVCI/system tweaks). Misuse can cause **critical boot failures (BSOD), loss of OS access, failure of core subsystems, or data loss**, and may **void the official manufacturer warranty** on your computer or hardware components.
 
 4. **LIMITATION OF LIABILITY — SAVINGS CLAUSE (DERECHO ESPAÑOL / UE)**
    To the maximum extent permitted by applicable law (including Spain's TRLGDCU, LCGC, and Civil Code where applicable), author(s) and contributors are not liable for indirect, incidental, special, or consequential damages, loss of profits (*lucro cesante*), or damages caused by **manifest misuse** (bypassing the `[SYSTEM]` shield, ignoring contextual warnings, or modifying source code to force blocked actions).

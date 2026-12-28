@@ -65,8 +65,6 @@ from panels import (
     ZEBRA_ALT,
     GlobalStatusBar,
     apply_window_icon,
-    build_apps_tab,
-    build_tweaks_tab,
     show_terms_gate,
 )
 from performance_panel import build_performance_tab
@@ -130,16 +128,30 @@ def _tip(widget, text):
 
 def _btn(parent, text, command, tone="neutral", padx=10, pady=5, size=9, state="normal", tip=None):
     bg, fg, abg = BTN_PALETTES.get(tone, BTN_PALETTES["neutral"])
+    is_dis = state == "disabled"
     btn = tk.Button(
         parent, text=text, command=command, state=state,
-        bg=bg, fg=fg, activebackground=abg, activeforeground="#FFFFFF",
+        bg="#1A1E26" if is_dis else bg,
+        fg=fg,
+        disabledforeground="#6B7280",
+        activebackground=abg, activeforeground="#FFFFFF",
         relief="flat", bd=0, highlightthickness=0, padx=padx, pady=pady,
         font=("Segoe UI", size, "bold" if tone == "primary" else "normal"),
-        cursor="hand2",
+        cursor="arrow" if is_dis else "hand2",
     )
+    btn._tone = tone
     if tip:
         _tip(btn, tip)
     return btn
+
+
+def _set_btn_state(btn, enabled):
+    tone = getattr(btn, "_tone", "neutral")
+    bg, fg, _abg = BTN_PALETTES.get(tone, BTN_PALETTES["neutral"])
+    if enabled:
+        btn.config(state="normal", bg=bg, fg=fg, cursor="hand2")
+    else:
+        btn.config(state="disabled", bg="#1A1E26", disabledforeground="#6B7280", cursor="arrow")
 
 
 def _vsep(parent):
@@ -183,7 +195,7 @@ class AuditorApp:
         self._log_text = None
         self._batch_buttons = ()
 
-        root.title("Nesasio v2.1.1")
+        root.title("Nesasio v2.2.0")
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         win_w = min(1240, max(980, sw - 48))
         win_h = min(740, max(580, sh - 80))
@@ -226,25 +238,9 @@ class AuditorApp:
         lbl.pack(side="left", padx=(0, 4))
         return lbl
 
-    def _build_header(self):  # validator-ignore: F4-AI-SLOP
-        header = tk.Frame(self.root, bg=SURFACE, padx=16, pady=10)
-        header.pack(fill="x")
-        left_h = tk.Frame(header, bg=SURFACE)
-        left_h.pack(side="left")
-        logo_p = os.path.join(self.base_dir, "assets", "logo_32.png")
-        if os.path.isfile(logo_p):
-            try:
-                self._hdr_logo = tk.PhotoImage(file=logo_p)
-                tk.Label(left_h, image=self._hdr_logo, bg=SURFACE).pack(side="left", padx=(0, 10))
-            except tk.TclError as exc:
-                _LOG.debug("Header logo load skipped: %s", exc)
-        brand_txt = tk.Frame(left_h, bg=SURFACE)
-        brand_txt.pack(side="left")
-        tk.Label(brand_txt, text="Nesasio", bg=SURFACE, fg=TEXT, font=("Segoe UI", 14, "bold")).pack(anchor="w")
-        tk.Label(brand_txt, text=tr("Servicios, procesos, red y políticas", "Services, processes, network & policies"), bg=SURFACE, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w")
-
-        right_h = tk.Frame(header, bg=SURFACE)
-        right_h.pack(side="right", anchor="center")
+    def _build_header(self, parent):  # validator-ignore: F4-AI-SLOP
+        right_h = tk.Frame(parent, bg=SURFACE)
+        right_h.pack(side="right", anchor="center", pady=4)
         self.pill_total = self._make_pill(right_h, tr("0 vigilados", "0 monitored"), MUTED)
         self.pill_active = self._make_pill(right_h, tr("0 activos", "0 active"), MUTED)
         self.pill_starts = self._make_pill(right_h, tr("0 inicios", "0 starts"), MUTED)
@@ -266,15 +262,12 @@ class AuditorApp:
         _btn(right_h, tr("Guía rápida", "Quick Guide"), self._open_help, "neutral", 10, 3, 9, tip=tr("Explica cómo usar la app y qué significa cada color.", "Explains how to use the app and color meanings.")).pack(side="left", padx=(4, 0))
 
     def _build_ui(self):  # validator-ignore: F4-AI-SLOP
-        self._build_header()
         nav = tk.Frame(self.root, bg=SURFACE, padx=16)
         nav.pack(fill="x")
         self._tab_btns, self._tab_lines = {}, {}
         for tid, title in [
             ("perf", tr("Rendimiento", "Performance")),
             ("audit", tr("Auditoría", "Audit")),
-            ("tweaks", "Tweaks"),
-            ("apps", "Apps"),
         ]:
             box = tk.Frame(nav, bg=SURFACE)
             box.pack(side="left", padx=(0, 4))
@@ -283,21 +276,19 @@ class AuditorApp:
             line = tk.Frame(box, bg=SURFACE, height=2)
             line.pack(fill="x")
             self._tab_btns[tid], self._tab_lines[tid] = b, line
+        self._build_header(nav)
         tk.Frame(self.root, bg=BORDER, height=1).pack(fill="x")
 
         self.status_bar = GlobalStatusBar(self.root, on_open_log=self._open_activity_log)
         body = tk.Frame(self.root, bg=BG)
         body.pack(fill="both", expand=True)
-        self._tab_frames = {tid: tk.Frame(body, bg=BG) for tid in ("perf", "audit", "tweaks", "apps")}
+        self._tab_frames = {tid: tk.Frame(body, bg=BG) for tid in ("perf", "audit")}
         self._build_audit_tab(self._tab_frames["audit"])
         self._perf_shutdown = build_performance_tab(
             self._tab_frames["perf"], self.root, self.base_dir, self.status_bar,
             lambda: self._active_tab == "perf" and self.root.state() != "withdrawn",
             on_exit=self._force_exit,
         )
-        build_tweaks_tab(self._tab_frames["tweaks"], self.root, self.base_dir, self.status_bar, self._append_log)
-        self._apps_scan = build_apps_tab(self._tab_frames["apps"], self.root, self.base_dir, self.status_bar)
-        self._apps_loaded = False
         self._switch_tab("perf")
 
     def _switch_tab(self, tid):  # validator-ignore: F4-AI-SLOP
@@ -314,13 +305,8 @@ class AuditorApp:
         idle_msgs = {
             "audit": tr("Auditando servicios cada 1s", "Auditing services every 1s"),
             "perf": tr("Rendimiento en vivo (Red TCP · Disco E/S · Handles · CPU · GPU · RAM)", "Live performance (TCP Net · Disk I/O · Handles · CPU · GPU · RAM)"),
-            "tweaks": tr("Tweaks de sistema listos", "System tweaks ready"),
-            "apps": tr("Desinstalador de apps y actualizador listos", "App uninstaller & updater ready"),
         }
         self.status_bar.set_idle(idle_msgs[tid])
-        if tid == "apps" and not self._apps_loaded:
-            self._apps_loaded = True
-            self._apps_scan()
 
     def _build_audit_toolbar(self, tab):  # validator-ignore: F4-AI-SLOP
         tb = tk.Frame(tab, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=10, pady=7)
@@ -349,7 +335,6 @@ class AuditorApp:
         _btn(tb, tr("Optimizar todo", "Optimize all"), self._run_script, "primary", 10, 4, 9, tip=tr("Ejecuta el script maestro completo (app/optimize_system.ps1).", "Runs the master optimization script (app/optimize_system.ps1).")).pack(side="right", padx=(6, 0))
         _btn(tb, tr("Compartir GitHub", "Share GitHub"), self._open_share_catalog, "neutral", 8, 4, 9, tip=tr("Comparte voluntariamente en GitHub (sin datos privados) los servicios y tareas detectados para ampliar la base de Nesasio.", "Voluntarily shares sanitized services/tasks to GitHub.")).pack(side="right", padx=(4, 0))
         _btn(tb, tr("Red y Seguridad", "Network & Security"), self._open_net_sac, "neutral", 8, 4, 9, tip=tr("Controla Smart App Control y sincronización de red.", "Controls Smart App Control and network sync.")).pack(side="right", padx=(4, 0))
-        _btn(tb, tr("Limpieza", "Cleanup"), self._open_cleaner, "neutral", 8, 4, 9, tip=tr("Borra temporales, caché, miniaturas, papelera y programa limpieza automática.", "Cleans temp files, cache, thumbnails, recycle bin, and schedules cleanup.")).pack(side="right", padx=(4, 0))
         tk.Frame(tb, bg=BORDER, width=1).pack(side="right", fill="y", padx=6, pady=2)
 
     def _build_audit_tab(self, tab):  # validator-ignore: F4-AI-SLOP
@@ -367,7 +352,7 @@ class AuditorApp:
             ("estado", tr("Estado", "State"), 140, "w"),
             ("inicios", tr("Inicios", "Starts"), 58, "center"),
             ("tiempo", tr("Tiempo activo", "Uptime"), 92, "center"),
-            ("descubierto", tr("Descubierto", "Discovered"), 148, "w"),
+            ("descubierto", tr("Descubierto", "Discovered"), 140, "w"),
             ("impacto", tr("Posible impacto", "Potential impact"), 320, "w"),
             ("detalle", tr("Detalle", "Detail"), 200, "w"),
         ]:
@@ -394,7 +379,8 @@ class AuditorApp:
         self._shield_banner_lbl_icon.pack(side="left", padx=(0, 8))
         self._shield_banner_lbl = tk.Label(self._shield_banner, text="", bg="#2C1216", fg="#FECACA", font=("Segoe UI", 9), justify="left", anchor="w", wraplength=920)
         self._shield_banner_lbl.pack(side="left", fill="x", expand=True)
-        self._shield_banner_btn = _btn(self._shield_banner, "Ver detalle", self._show_selected_shield_info, "danger", 8, 2, 8)
+        self._shield_banner_btn = _btn(self._shield_banner, tr("Ver detalle", "View details"), self._show_selected_shield_info, "danger", 10, 3, 8)
+        self._shield_banner_btn.config(bg="#4B1D24", fg="#FFFFFF", activebackground="#6B2530", highlightbackground=DANGER, highlightthickness=1)
         self._shield_banner_btn.pack(side="right", padx=(8, 0))
 
         self._audit_sbar = sbar = tk.Frame(tab, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=8)
@@ -436,10 +422,6 @@ class AuditorApp:
             "test_https": self._test_https_443, "repair_steam": self._repair_steam_cache,
             "get_ci_text": self._get_ci_summary, "get_net_text": self._get_net_summary,
         })
-
-    def _open_cleaner(self):  # validator-ignore: F4-AI-SLOP
-        from panels import open_cleaner_panel
-        open_cleaner_panel(self.root, self.base_dir, self.status_bar)
 
     def _build_share_payload(self, device_tag="", only_new=True):  # validator-ignore: F4-AI-SLOP
         with self.lock:
@@ -780,7 +762,7 @@ class AuditorApp:
             self._on_select()
             return
         for b in self._batch_buttons:
-            b.config(state="disabled")
+            _set_btn_state(b, False)
 
     def _cancel_active_batch(self):  # validator-ignore: F4-AI-SLOP
         ev = self._batch_cancel_event
@@ -1271,7 +1253,7 @@ class AuditorApp:
             self._update_shield_banner([], [])
             self.lbl_selected.config(text=tr("Selecciona una o varias filas (Ctrl/Shift+clic)", "Select one or more rows (Ctrl/Shift+click)"), fg=MUTED)
             for b in self._batch_buttons:
-                b.config(state="disabled")
+                _set_btn_state(b, False)
             return
         shielded, safe = self._split_shielded(items)
         self._update_shield_banner(shielded, safe)
@@ -1283,7 +1265,7 @@ class AuditorApp:
             )
             self.lbl_selected.config(text=lbl, fg="#FCA5A5")
             for b in self._batch_buttons:
-                b.config(state="disabled")
+                _set_btn_state(b, False)
             return
         if shielded:
             lbl = f"Seleccionados: {len(safe)} modificables ({len(shielded)} SYSTEM omitidos)"
@@ -1294,11 +1276,11 @@ class AuditorApp:
         self.lbl_selected.config(text=lbl, fg=TEXT)
         kinds = {it.kind for it in safe}
         has_svc = bool(kinds & set(SVC_KINDS))
-        self.btn_sel_disable.config(state="normal" if (has_svc or bool(kinds & {"task", "reg", "proc"})) else "disabled")
-        self.btn_sel_manual.config(state="normal" if has_svc else "disabled")
-        self.btn_sel_auto.config(state="normal" if (has_svc or bool(kinds & {"task", "proc"})) else "disabled")
-        self.btn_sel_stop.config(state="normal" if (has_svc or "proc" in kinds) else "disabled")
-        self.btn_sel_delete.config(state="normal" if (has_svc or "reg" in kinds) else "disabled")
+        _set_btn_state(self.btn_sel_disable, has_svc or bool(kinds & {"task", "reg", "proc"}))
+        _set_btn_state(self.btn_sel_manual, has_svc)
+        _set_btn_state(self.btn_sel_auto, has_svc or bool(kinds & {"task", "proc"}))
+        _set_btn_state(self.btn_sel_stop, has_svc or "proc" in kinds)
+        _set_btn_state(self.btn_sel_delete, has_svc or "reg" in kinds)
 
     def _toggle_always_stop(self):  # validator-ignore: F4-AI-SLOP
         raw_targets = [it for it in self._selected_items() if it.kind in (*SVC_KINDS, "proc")]

@@ -25,7 +25,7 @@
 > [!CAUTION]
 > **DANGER: THIS APP CAN DAMAGE AND DISABLE YOUR DEVICE. USE IT AT YOUR OWN RISK.**
 > **Exclusively for advanced users and system administrators aged 18 or older.**
-> Nesasio modifies critical Windows settings with Administrator and `SYSTEM` privileges (services, Registry keys, scheduled tasks, Firewall rules, security/HVCI policies, and files). Misuse can cause **critical boot failures, render the operating system unusable, cause data loss, or void the manufacturer warranty**. **Create a full backup and a System Restore Point before changing anything.**
+> Nesasio focuses strictly on **Performance** (Process Explorer-style monitoring) and **Audit** of Windows services, scheduled tasks, Firewall rules, and code integrity policies with Administrator and `SYSTEM` privileges. Misuse can cause **critical boot failures, render the operating system unusable, cause data loss, or void the manufacturer warranty**. **Create a full backup and a System Restore Point before changing anything.**
 
 ---
 
@@ -49,7 +49,7 @@ Typical ranges on a standard Windows 10/11 installation (**actual gains depend o
 | **Free RAM / Idle CPU** | **+0.8 GB to +2.5 GB** free RAM · Idle CPU down from 3–8% with spikes to **0–1% steady** |
 | **Kernel Handles** | **−25% to −45%** lower kernel handle pressure |
 | **Recent change diagnostics** | Instant (**24h / 7-day**) detection of any newly registered service or scheduled task after installing software |
-| **Boot time & disk space** | **15% to 35% faster** boot · **2 GB to 20+ GB** reclaimable (temp files, WinSxS, large files & SHA-256 duplicates) |
+| **Focused footprint** | Laser-focused **2-tab** suite: **Performance** (ETW, Disk I/O, Inspector, DLL finder) and **Audit** (services/tasks with `[SYSTEM]` shield, `.reg` backups, and local audit trail) |
 
 ---
 
@@ -61,9 +61,9 @@ Typical ranges on a standard Windows 10/11 installation (**actual gains depend o
 | **Persistent discovery history with exact first-seen date & *New (24h / 7 days)* filters** | Yes | No |
 | **Telemetry removal + Dual live Guardian Mode (Services/Processes + Tweaks) & Post-Update (`SYSTEM`)** | Yes | No |
 | **Per-user (`_xxxxx`) blocking, `TriggerInfo` cleanup, IFEO & *Always Stop (Auto-Kill)*** | Yes | No |
-| **Live Performance Monitor + Native System Tray (ETW TCP/UDP network, exact NIC speed via `GetIfTable2`, Disk I/O, Handles, CPU/GPU/RAM)** | Yes | Paid / Partial |
+| **Live Performance Monitor + Process Explorer-style Inspector (ETW TCP/UDP network, exact NIC speed via `GetIfTable2`, Disk I/O, Handles, `.cat` signatures, PID tree & DLL finder)** | Yes | Paid / Partial |
 | **1-click Windows Firewall outbound/inbound blocking, CPU priority/affinity & `explorer.exe` rescue** | Yes | Partial |
-| **Appx/OneDrive/Win32 uninstaller with leftover cleanup, Winget Updater & deep cleaner (auto/SHA-256/WinSxS)** | Yes | Partial / Paid |
+| **`[SYSTEM]` shield, automatic `.reg` backups, typed `CONFIRM` gates, local `audit_trail.jsonl` & `RECOVERY.md`** | Yes | No |
 | **Voluntary, privacy-sanitized catalog sharing to GitHub (no usernames, hostnames, IPs, or local paths)** | Yes | No |
 | **100% local open-source code, zero `pip` dependencies, zero telemetry & `SHA256SUMS.txt` verification** | Yes | No |
 
@@ -72,7 +72,7 @@ Typical ranges on a standard Windows 10/11 installation (**actual gains depend o
 ## Installation & Quick Start
 
 - **Requirements**: Windows 10/11 (64-bit) and **Python 3.10+** in `PATH` (zero external `pip` packages). Requires **Administrator (UAC)** because Windows mandates it to manage services, `HKLM` Registry, Firewall, and ETW.
-- **Direct download**: grab **`Nesasio-v2.1.1.zip`** from [**Releases (v2.1.1)**](https://github.com/Carloscruzvalencia/Nesasio/releases/latest), verify `SHA256SUMS.txt`, extract, and double-click **`Nesasio.bat`**.
+- **Direct download**: grab **`Nesasio-v2.2.0.zip`** from [**Releases (v2.2.0)**](https://github.com/Carloscruzvalencia/Nesasio/releases/latest), verify `SHA256SUMS.txt`, extract, and double-click **`Nesasio.bat`**.
 
 ```cmd
 :: Silent launch (no console window)
@@ -88,7 +88,7 @@ python -B app\auditor_gui.py
 
 ## Changelog
 
-See the full release history in **[CHANGELOG.md](CHANGELOG.md)** (`v1.0.0` → `v2.1.1`).
+See the full release history in **[CHANGELOG.md](CHANGELOG.md)** (`v1.0.0` → `v2.2.0`).
 
 ---
 
