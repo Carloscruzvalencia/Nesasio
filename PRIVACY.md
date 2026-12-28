@@ -16,15 +16,13 @@
 
 ### 3. Ejecución 100 % local y auditable
 - Todo el código fuente se entrega en texto plano legible (`.py`, `.ps1`, `.bat`), sin ofuscación, sin binarios/drivers de terceros empaquetados y sin dependencias externas `pip`.
-- La configuración (`app/nesasio_config.json`), el historial de descubrimiento (`app/nesasio_discovery_history.json`), el historial de red (`app/nesasio_net_history.json`), los respaldos locales de Registro (`app/backups/`), el registro local de trazabilidad (`app/logs/audit_trail.jsonl`) y los scripts programados opcionales (`app/auto_cleanup.ps1`, `app/reapply_telemetry.ps1`) se guardan exclusivamente en tu disco local y están excluidos de Git mediante `.gitignore`.
+- La configuración (`app/nesasio_config.json`), el historial de descubrimiento (`app/nesasio_discovery_history.json`), el historial de red (`app/nesasio_net_history.json`), los respaldos locales de Registro (`app/backups/`) y el registro local de trazabilidad (`app/logs/audit_trail.jsonl`) se guardan exclusivamente en tu disco local y están excluidos de Git mediante `.gitignore`.
 
 ### 4. Justificación de permisos de Administrador (UAC)
 - Nesasio exige privilegios de Administrador exclusivamente porque Windows los requiere para gestionar servicios, claves de Registro `HKLM`, reglas de Firewall, tareas programadas y trazas ETW locales.
 
 ### 5. Conexiones de red estrictamente explícitas
 Nesasio **nunca se conecta a servidores propios ni realiza conexiones ocultas en segundo plano**. Las únicas conexiones salientes ocurren cuando tú las solicitas explícitamente:
-- **Catálogo oficial de Windows Update** (al pulsar *Buscar/Instalar actualizaciones de drivers*).
-- **Winget / Chocolatey** (al pulsar *Buscar/Actualizar software o drivers*).
 - **Comprobación manual de conectividad HTTPS (puerto 443)** en el panel *Red y Seguridad*.
 - **Aporte voluntario de catálogo a GitHub** (solo al pulsar *Compartir GitHub* y confirmar tras revisar la vista previa sanitizada, que excluye usuario, equipo, IP, rutas locales y SIDs).
 
@@ -44,10 +42,10 @@ Nesasio **nunca se conecta a servidores propios ni realiza conexiones ocultas en
 
 ### 3. 100% local & auditable
 - Plain-text source code (`.py`, `.ps1`, `.bat`), no obfuscation, zero bundled third-party binaries/drivers, and zero external `pip` dependencies.
-- Local configs, discovery/network histories, `.reg` backups (`app/backups/`), traceability log (`app/logs/audit_trail.jsonl`), and optional scheduled scripts remain solely on your PC and are gitignored.
+- Local configs, discovery/network histories, `.reg` backups (`app/backups/`), and traceability log (`app/logs/audit_trail.jsonl`) remain solely on your PC and are gitignored.
 
 ### 4. Why Administrator privileges (UAC) are required
 - Windows requires elevation to manage services, `HKLM` Registry keys, Firewall rules, scheduled tasks, and local ETW network sessions.
 
 ### 5. Explicit outbound connections only
-Outbound requests happen **only** when triggered manually by you: Windows Update, Winget/Chocolatey, manual HTTPS port 443 check, or voluntary sanitized GitHub catalog sharing.
+Outbound requests happen **only** when triggered manually by you: manual HTTPS port 443 check or voluntary sanitized GitHub catalog sharing.

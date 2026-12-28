@@ -42,8 +42,6 @@ Si `sc.exe` no responde (por ejemplo en WinRE), puedes cambiar el valor `Start` 
 ### 5. Eliminar tareas programadas o reglas de Firewall de Nesasio
 ```powershell
 schtasks.exe /Delete /TN "NesasioAutoStart" /F
-schtasks.exe /Delete /TN "NesasioPostUpdateReapply" /F
-schtasks.exe /Delete /TN "NesasioAutoCleanup" /F
 Get-NetFirewallRule -DisplayName "NesasioBlock_*" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 ```
 
@@ -84,8 +82,6 @@ sc.exe start <ServiceName>
 ### 5. Remove Nesasio scheduled tasks or Firewall rules
 ```powershell
 schtasks.exe /Delete /TN "NesasioAutoStart" /F
-schtasks.exe /Delete /TN "NesasioPostUpdateReapply" /F
-schtasks.exe /Delete /TN "NesasioAutoCleanup" /F
 Get-NetFirewallRule -DisplayName "NesasioBlock_*" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 ```
 

@@ -46,11 +46,15 @@ class TestDiscoveryAndShare(unittest.TestCase):
             self.assertIn("task:\\Lenovo\\Vantage", auto_keys)
             self.assertIn("task:\\MSI\\MSI_Center_Update", auto_keys)
 
-            # Formato legible de antigüedad
+            # Formato fijo fecha y hora (sin "Base · " ni "Hace Xm/Xh")
             lbl_base = discovery_store.format_discovery_age(e1_again, now_ts=t2 + 3600)
             lbl_new = discovery_store.format_discovery_age(e2, now_ts=t2 + 3600)
-            self.assertTrue(lbl_base.startswith("Base · "))
+            self.assertNotIn("Base", lbl_base)
             self.assertTrue(lbl_new.startswith("NUEVO · "))
+            self.assertNotIn("Hace ", lbl_base)
+            self.assertNotIn("Hace ", lbl_new)
+            self.assertRegex(lbl_base, r"^\d{2}/\d{2}/\d{4} \d{2}:\d{2}$")
+            self.assertRegex(lbl_new, r"^NUEVO · \d{2}/\d{2}/\d{4} \d{2}:\d{2}$")
 
     def test_02_privacy_sanitizer(self):
         fake_tokens = ["CarlosSecretUser", "LAPTOP-PRIVADA99"]

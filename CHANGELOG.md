@@ -10,6 +10,24 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [
 
 ---
 
+## [2.2.0] — 2026-12-28
+
+### Cambiado
+- **Enfoque láser en 2 pestañas (`Rendimiento` y `Auditoría`)**:
+  - Eliminadas las pestañas y módulos `Tweaks`, `Apps` y `Limpieza` (`app/tweaks_apps_panel.py`, `app/cleaner_panel.py`, `app/software_cleaner_panel.py`).
+  - Recortado `app/catalogs.py` de `620` a `340` líneas (eliminados `APPX_CATALOG`, `TWEAKS_CATALOG`, `is_appx_installed` y `check_tweak_applied`).
+  - Actualizados `EULA.md`, `DISCLAIMER.md`, `PRIVACY.md`, `RECOVERY.md`, `README.md`, `README.en.md`, `docs/index.html`, `app/panels.py` y `app/i18n.py` para reflejar únicamente el alcance real (sin desinstaladores, limpieza masiva, HVCI, Winget ni tareas programadas de limpieza/reapply).
+- **Cabecera compacta en una sola línea**: eliminado el bloque superior `[logo] Nesasio`; las pestañas (`Rendimiento`, `Auditoría`) y los contadores (`vigilados`, `activos`, `inicios`, cronómetro, `Inicio Windows`, `Guía rápida`) comparten ahora una única barra superior.
+- **Columna `Descubierto` con fecha y hora fija**: ahora muestra `dd/mm/YYYY HH:MM` sin `"Base · "` ni cálculo relativo `"Hace Xm/Xh/Xd"` (mantiene `NUEVO · ` para elementos recientes `< 7` días).
+
+### Corregido
+- **Contraste de botones deshabilitados y `Ver detalle`**: los botones en `state="disabled"` ahora usan fondo oscuro apagado (`#1A1E26`) y texto legible (`#6B7280`) en lugar de conservar `#2563EB`; al habilitarse restauran su color original (`_set_btn_state`). El botón `Ver detalle` del banner `[SYSTEM]` ahora usa `#4B1D24` con texto blanco y borde rojo.
+
+### Tests
+- Suite `34/34` `OK` verificada en Python 3.11.9 y Python 3.14.10.
+
+---
+
 ## [2.1.1] — 2026-12-28
 
 ### Añadido

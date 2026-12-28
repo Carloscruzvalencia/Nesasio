@@ -145,7 +145,7 @@ def english_privacy_summary():
         "(`app/backups/`), and traceability log (`app/logs/audit_trail.jsonl`) stay exclusively on your PC. "
         "Live TCP/ETW IPs are read in local memory only and never transmitted.\n"
         "4. **Explicit network connections only:** Outbound requests happen only when you trigger them "
-        "(Windows Update, Winget/Chocolatey, manual HTTPS 443 test, or voluntary sanitized GitHub catalog sharing)."
+        "(manual HTTPS 443 connectivity test or voluntary sanitized GitHub catalog sharing)."
     )
 
 

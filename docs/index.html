@@ -321,8 +321,8 @@
           <span class="pill"><strong>Licencia</strong> MIT</span>
         </div>
         <div class="cta-row">
-          <a class="btn btn-primary" href="https://github.com/Carloscruzvalencia/Nesasio/releases/download/v2.1.1/Nesasio-v2.1.1.zip">
-            Descargar v2.1.1 (.zip)
+          <a class="btn btn-primary" href="https://github.com/Carloscruzvalencia/Nesasio/releases/download/v2.2.0/Nesasio-v2.2.0.zip">
+            Descargar v2.2.0 (.zip)
           </a>
           <a class="btn" href="https://github.com/Carloscruzvalencia/Nesasio" target="_blank" rel="noopener">
             Ver código en GitHub
@@ -341,38 +341,28 @@
       <div class="container">
         <div class="sec-head">
           <h2>Arquitectura y Módulos</h2>
-          <p>Seis áreas operativas integradas sobre API Win32 nativa y PowerShell auditable.</p>
+          <p>Enfoque láser en dos pestañas sobre API Win32 nativa y PowerShell auditable (sin Tweaks, Apps ni limpieza masiva).</p>
         </div>
         <div class="grid">
           <article class="card">
             <span class="card-tag">WIN32 · 1s</span>
-            <h3>Auditoría y Modo Guardián</h3>
-            <p>Vigila servicios, procesos, tareas programadas y políticas cada segundo. Bloquea plantillas per-user (<code>_xxxxx</code>), limpia <code>TriggerInfo</code> y blinda automáticamente con escudo rojo <strong><code>SYSTEM</code></strong> los drivers de kernel, arranque y hardware crítico (siempre visibles, sin acciones destructivas).</p>
+            <h3>Auditoría y Escudo [SYSTEM]</h3>
+            <p>Vigila servicios, procesos, tareas programadas y políticas cada segundo con fecha fija de descubrimiento. Blinda automáticamente con escudo rojo <strong><code>SYSTEM</code></strong> los drivers de almacenamiento, arranque y hardware crítico (siempre visibles, sin acciones destructivas).</p>
           </article>
           <article class="card">
-            <span class="card-tag">HANDLES · RAM</span>
-            <h3>Monitor de Identificadores</h3>
-            <p>Agrupa procesos en tiempo real por consumo de handles y memoria RAM (<code>GetProcessHandleCount</code>), con cierre seguro de procesos no críticos y reinicio limpio de <code>explorer.exe</code>.</p>
+            <span class="card-tag">PROCESS EXPLORER</span>
+            <h3>Rendimiento, Inspector y DLLs</h3>
+            <p>Vista <em>Agrupado ↔ Árbol (PID)</em>, memoria <code>Priv. MB</code> / <code>WS MB</code>, <code>System Idle</code> e <code>Interrupts &amp; DPCs</code>, iconos nativos, firma Authenticode + catálogos <code>.cat</code>, suspensión real (<code>NtSuspendProcess</code>) y buscador de DLLs.</p>
           </article>
           <article class="card">
-            <span class="card-tag">CPU · GAMING</span>
-            <h3>Rendimiento, Game Booster y App Sleep</h3>
-            <p>Reglas persistentes de prioridad y afinidad CPU, motor <strong>ProBalance</strong>, <strong>Game Booster</strong> con detección automática de librerías de Steam y congelación real de procesos (<code>NtSuspendProcess</code>).</p>
+            <span class="card-tag">ETW · FIREWALL</span>
+            <h3>Red ETW y Control Firewall</h3>
+            <p>Tráfico TCP/UDP en vivo vía ETW y velocidad física exacta (<code>GetIfTable2</code>) leídos solo en memoria local, bloqueo de entrada/salida en Windows Firewall en 1 clic, afinidad/prioridad CPU y rescate de <code>explorer.exe</code>.</p>
           </article>
           <article class="card">
-            <span class="card-tag">NET · SMART · DRIVERS</span>
-            <h3>Red, Firewall, Discos y Drivers</h3>
-            <p>Perfiles de red (Máximo / Eco / Mínimo), bloqueo de salida en Windows Firewall en 1 clic, sensores SMART (desgaste SSD y temperatura), actualizaciones de drivers y backup completo con <code>pnputil</code>.</p>
-          </article>
-          <article class="card">
-            <span class="card-tag">HARDENING</span>
-            <h3>Tweaks y Post-Update Auto-Reapply</h3>
-            <p>27 ajustes clasificados en <code>SAFE</code> y <code>CAUTION</code> con verificación real, <strong>Guardián Tweaks</strong> en vivo y tarea <code>SYSTEM</code> opcional para reaplicar telemetría tras Windows Update.</p>
-          </article>
-          <article class="card">
-            <span class="card-tag">MAINTENANCE</span>
-            <h3>Apps y Limpieza Profunda</h3>
-            <p>Desinstalador Appx/OneDrive (66 paquetes), programas Win32 con escáner de restos, actualizador masivo <strong>Winget</strong>, limpieza programable cada <code>N</code> días, archivos grandes, duplicados SHA-256 y WinSxS (DISM).</p>
+            <span class="card-tag">SAFETY BY DESIGN</span>
+            <h3>Backups, Confirmación y Trazabilidad</h3>
+            <p>Clickwrap +18, confirmaciones escritas (<code>CONFIRMAR</code>), bloqueo estricto fuera de Windows 10/11 x64, backups locales <code>.reg</code> con restauración desde la UI, log append-only <code>audit_trail.jsonl</code> y guía externa <code>RECOVERY.md</code>.</p>
           </article>
         </div>
       </div>
@@ -422,7 +412,7 @@
               <tr>
                 <td>RAM libre en reposo</td>
                 <td class="val">+0,8 a +2,5 GB</td>
-                <td>Mayor impacto en equipos con 8–16 GB de RAM al quitar Widgets, OneDrive y bloatware.</td>
+                <td>Mayor impacto en equipos con 8–16 GB de RAM al detener servicios y tareas en segundo plano.</td>
               </tr>
               <tr>
                 <td>CPU en reposo</td>
@@ -432,22 +422,22 @@
               <tr>
                 <td>Identificadores (Handles)</td>
                 <td class="val">−25 % a −45 %</td>
-                <td>Menor carga en el kernel y escritorio más estable en sesiones largas.</td>
+                <td>Menor carga de identificadores y escritorio más estable en sesiones largas.</td>
               </tr>
               <tr>
-                <td>Juegos (FPS / 1 % Lows)</td>
-                <td class="val">+2–6 % / +8–20 %</td>
-                <td>Frametimes más planos y menos micro-tirones con Game Booster, ProBalance y App Sleep.</td>
+                <td>Estabilidad y trazabilidad</td>
+                <td class="val">2 pestañas</td>
+                <td>Enfoque láser en Rendimiento (ETW, árbol PID, firmas <code>.cat</code>) y Auditoría (escudo <code>[SYSTEM]</code>, backups <code>.reg</code> y <code>audit_trail.jsonl</code>).</td>
               </tr>
               <tr>
-                <td>Arranque y espacio en disco</td>
-                <td class="val">−15–35 % / 2–20+ GB</td>
-                <td>Arranque más rápido y limpieza de temporales, duplicados SHA-256 y WinSxS.</td>
+                <td>Arranque y servicios</td>
+                <td class="val">−15–35 %</td>
+                <td>Menos procesos y servicios no esenciales en segundo plano al iniciar Windows.</td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p class="disclaimer">Nota: en equipos con GPU al 99 % el beneficio principal no son los FPS máximos, sino la estabilidad de frametimes y un sistema sin procesos intrusivos en segundo plano.</p>
+        <p class="disclaimer">Nota: los resultados reales dependen de tu hardware y programas instalados. No se promete ausencia de riesgo ni reversión automática «en 1 clic».</p>
       </div>
     </section>
 
@@ -460,12 +450,12 @@
         <div class="two-col">
           <div class="legal-box">
             <h3>Acuerdo de Honestidad y Privacidad</h3>
-            <p>Nesasio es 100 % local. No recopila datos personales, no incluye telemetría ni rastreadores y <strong>nunca extrae ni utiliza información del usuario para entrenar modelos de IA</strong>. Solo abre conexiones cuando tú las solicitas explícitamente (Windows Update, Winget/Chocolatey o test manual HTTPS 443).</p>
+            <p>Nesasio es 100 % local. No recopila datos personales, no incluye telemetría ni <em>crash reports</em> automáticos y <strong>nunca extrae ni utiliza información del usuario para entrenar modelos de IA</strong>. Solo abre conexiones cuando tú las solicitas explícitamente (test manual HTTPS 443 o aporte sanitizado voluntario a GitHub). Las IPs ETW se leen únicamente en memoria local.</p>
             <a href="https://github.com/Carloscruzvalencia/Nesasio/blob/main/PRIVACY.md" target="_blank" rel="noopener">Leer PRIVACY.md →</a>
           </div>
           <div class="legal-box">
             <h3>Relevo de Responsabilidad y EULA (MIT)</h3>
-            <p><strong>Esta app puede dañar e inhabilitar tu dispositivo.</strong> Realiza cambios administrativos avanzados en Windows (servicios, Registro, Firewall, drivers y procesos). Su uso es bajo tu exclusiva responsabilidad. Haz siempre una copia de seguridad y un punto de restauración antes de aplicar cambios.</p>
+            <p><strong>Exclusivamente para mayores de 18 años, usuarios avanzados o administradores de sistemas.</strong> Modifica configuraciones administrativas de Windows (servicios, Registro <code>HKLM</code>, tareas, Firewall e integridad de código). Un uso indebido puede provocar fallos de arranque, pérdida de datos o anular la garantía del fabricante. Software libre no comercial (MIT).</p>
             <a href="https://github.com/Carloscruzvalencia/Nesasio/blob/main/EULA.md" target="_blank" rel="noopener">Leer EULA.md →</a> &nbsp;·&nbsp;
             <a href="https://github.com/Carloscruzvalencia/Nesasio/blob/main/DISCLAIMER.md" target="_blank" rel="noopener">DISCLAIMER.md →</a> &nbsp;·&nbsp;
             <a href="https://github.com/Carloscruzvalencia/Nesasio/blob/main/RECOVERY.md" target="_blank" rel="noopener">RECOVERY.md →</a> &nbsp;·&nbsp;
