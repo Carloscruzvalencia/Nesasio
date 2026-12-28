@@ -335,7 +335,7 @@ def _load_terms_text(base_dir):
         try:
             with open(fpath, encoding="utf-8", errors="ignore") as fh:
                 content = fh.read().strip()
-                if fname == "EULA.md":
+                if fname in ("EULA.md", "PRIVACY.md"):
                     content = localize_eula_section(content)
                 blocks.append(content)
         except OSError as exc:
@@ -419,18 +419,20 @@ def show_terms_gate(root, base_dir):
     tk.Label(
         warn_box,
         text=tr(
-            "Nesasio modifica servicios, Registro, tareas programadas, Firewall, controladores y procesos de Windows.\n"
-            "Un uso indebido PUEDE DAÑAR EL KERNEL, corromper la cadena de arranque o dejar tu equipo inutilizable:\n"
-            "  • Fallos críticos del kernel, corrupción de arranque o pérdida de acceso al sistema operativo.\n"
-            "  • Degradación o fallo de subsistemas esenciales (almacenamiento, seguridad, red y carga de drivers).\n"
-            "  • Pérdida permanente de datos o inestabilidad grave del hardware y del entorno del sistema.\n\n"
+            "Nesasio modifica configuraciones críticas de Windows con privilegios de Administrador y SYSTEM:\n"
+            "servicios, Registro, tareas programadas, Firewall, políticas de seguridad/HVCI y archivos.\n"
+            "Un uso indebido puede provocar FALLOS GRAVES DE ARRANQUE o dejar el equipo inutilizable:\n"
+            "  • Pantallas azules, corrupción de arranque o pérdida de acceso al sistema operativo.\n"
+            "  • Degradación o fallo de subsistemas esenciales (seguridad, red, servicios y almacenamiento).\n"
+            "  • Pérdida permanente de datos o posible anulación de la garantía del fabricante.\n\n"
             "NO CONTINÚES sin una COPIA DE SEGURIDAD completa en otro disco/nube y un PUNTO DE RESTAURACIÓN.\n"
             "El escudo [SYSTEM] reduce accidentes, pero NO garantiza cero fallos ni sustituye una copia de seguridad.",
-            "Nesasio modifies Windows services, Registry keys, scheduled tasks, Firewall rules, drivers, and processes.\n"
-            "Misuse CAN DAMAGE THE KERNEL, corrupt the boot chain, or render your device unusable:\n"
-            "  • Critical kernel failures, boot corruption, or complete loss of operating system access.\n"
-            "  • Failure of core subsystems (storage, security, networking, and driver loading).\n"
-            "  • Permanent data loss or severe hardware and system instability.\n\n"
+            "Nesasio modifies critical Windows settings with Administrator and SYSTEM privileges:\n"
+            "services, Registry keys, scheduled tasks, Firewall rules, security/HVCI policies, and files.\n"
+            "Misuse can cause CRITICAL BOOT FAILURES or render your device unusable:\n"
+            "  • BSODs, boot failures, or complete loss of operating system access.\n"
+            "  • Failure of core subsystems (security, networking, services, and storage).\n"
+            "  • Permanent data loss or voiding of the manufacturer warranty.\n\n"
             "DO NOT PROCEED without a FULL BACKUP on another drive/cloud and a SYSTEM RESTORE POINT.\n"
             "The [SYSTEM] shield helps prevent accidents, but does NOT guarantee zero risk or replace a backup.",
         ),
@@ -467,13 +469,14 @@ def show_terms_gate(root, base_dir):
     tk.Checkbutton(
         chk_box,
         text=tr(
-            "Consentimiento expreso (clickwrap): he leído y acepto el EULA, la Licencia MIT, el Relevo de\n"
-            "responsabilidad y la Política de Privacidad. Entiendo que esta app puede dañar e inhabilitar el\n"
-            "dispositivo si se usa indebidamente, y conozco la recomendación de backup y punto de restauración.\n"
-            "Se mantienen a salvo los derechos irrenunciables del consumidor (dolo / negligencia grave).",
-            "Explicit consent (clickwrap): I have read and accept the EULA, MIT License, Disclaimer, and\n"
-            "Privacy Pledge. I understand this app can damage or disable my device if misused, and I know\n"
-            "to keep a full backup and Restore Point. Statutory consumer rights and non-excludable liability remain intact.",
+            "Consentimiento expreso (+18 / usuarios avanzados — clickwrap): declaro ser mayor de 18 años,\n"
+            "usuario avanzado o administrador de sistemas, y acepto el EULA, Licencia MIT, Relevo y Privacidad.\n"
+            "Entiendo que esta app puede dañar o inhabilitar el dispositivo, anular la garantía del fabricante,\n"
+            "y que se guarda un registro local (audit_trail.jsonl) de acciones y confirmaciones. Derechos irrenunciables a salvo.",
+            "Explicit consent (18+ / advanced users — clickwrap): I confirm I am 18+ years old, an advanced\n"
+            "user or system administrator, and accept the EULA, MIT License, Disclaimer, and Privacy Pledge.\n"
+            "I understand misuse can damage/disable my device or void manufacturer warranty, and that a local\n"
+            "audit trail (audit_trail.jsonl) records actions and confirmations. Statutory rights remain intact.",
         ),
         variable=ack_var, command=_on_toggle, bg=BG, fg=TEXT, selectcolor=SURFACE,
         activebackground=BG, activeforeground=TEXT, font=("Segoe UI", 9, "bold"), justify="left", anchor="w", cursor="hand2",
@@ -543,40 +546,40 @@ def show_help_guide(root):
 
 def open_net_sac_panel(root, callbacks):
     win = tk.Toplevel(root)
-    win.title("Red, Steam Cloud y Smart App Control")
+    win.title(tr("Red, Steam Cloud y Smart App Control", "Network, Steam Cloud & Smart App Control"))
     win.geometry("760x390")
     win.minsize(680, 350)
     win.configure(bg=BG)
 
-    tk.Label(win, text="Red, Steam Cloud y Seguridad", bg=BG, fg=TEXT, font=("Segoe UI", 13, "bold"), padx=16, pady=12).pack(anchor="w")
+    tk.Label(win, text=tr("Red, Steam Cloud y Seguridad", "Network, Steam Cloud & Security"), bg=BG, fg=TEXT, font=("Segoe UI", 13, "bold"), padx=16, pady=12).pack(anchor="w")
 
     c1 = tk.Frame(win, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=14, pady=12)
     c1.pack(fill="x", padx=16, pady=(0, 12))
-    tk.Label(c1, text="Bloqueo de ejecutables sin firma (Smart App Control / WDAC)", bg=SURFACE, fg=TEXT, font=("Segoe UI", 10, "bold")).pack(anchor="w")
-    tk.Label(c1, text="Evita el error 0x11C7 en herramientas portables o juegos sin firma digital.", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(2, 8))
-    lbl_ci = tk.Label(c1, text="Comprobando...", bg=SURFACE, fg=TEXT, font=("Consolas", 9))
+    tk.Label(c1, text=tr("Bloqueo de ejecutables sin firma (Smart App Control / WDAC)", "Unsigned executable blocking (Smart App Control / WDAC)"), bg=SURFACE, fg=TEXT, font=("Segoe UI", 10, "bold")).pack(anchor="w")
+    tk.Label(c1, text=tr("Evita el error 0x11C7 en herramientas portables o juegos sin firma digital.", "Prevents error 0x11C7 on unsigned portable tools or games."), bg=SURFACE, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(2, 8))
+    lbl_ci = tk.Label(c1, text=tr("Comprobando...", "Checking..."), bg=SURFACE, fg=TEXT, font=("Consolas", 9))
     lbl_ci.pack(anchor="w", pady=(0, 8))
     r1 = tk.Frame(c1, bg=SURFACE)
     r1.pack(fill="x")
-    make_btn(r1, "Permitir apps (0)", lambda: callbacks["set_ci"](0, refresh), "primary").pack(side="left", padx=(0, 8))
-    make_btn(r1, "Solo avisar (2)", lambda: callbacks["set_ci"](2, refresh), "neutral").pack(side="left", padx=(0, 8))
-    make_btn(r1, "Bloquear (1)", lambda: callbacks["set_ci"](1, refresh), "neutral").pack(side="left", padx=(0, 8))
-    btn_force = make_btn(r1, "Forzar borrado .cip", lambda: callbacks["force_cip"](refresh), "danger")
-    make_btn(r1, "Ver bloqueos (3077)", lambda: show_ci_events(root), "neutral").pack(side="right")
+    make_btn(r1, tr("Permitir apps (0)", "Allow apps (0)"), lambda: callbacks["set_ci"](0, refresh), "primary").pack(side="left", padx=(0, 8))
+    make_btn(r1, tr("Solo avisar (2)", "Audit only (2)"), lambda: callbacks["set_ci"](2, refresh), "neutral").pack(side="left", padx=(0, 8))
+    make_btn(r1, tr("Bloquear (1)", "Block (1)"), lambda: callbacks["set_ci"](1, refresh), "neutral").pack(side="left", padx=(0, 8))
+    btn_force = make_btn(r1, tr("Forzar borrado .cip", "Force delete .cip"), lambda: callbacks["force_cip"](refresh), "danger")
+    make_btn(r1, tr("Ver bloqueos (3077)", "View blocks (3077)"), lambda: show_ci_events(root), "neutral").pack(side="right")
 
     c2 = tk.Frame(win, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=14, pady=12)
     c2.pack(fill="x", padx=16, pady=(0, 12))
-    tk.Label(c2, text="Internet y guardado en la nube (Steam Cloud / HTTPS)", bg=SURFACE, fg=TEXT, font=("Segoe UI", 10, "bold")).pack(anchor="w")
-    tk.Label(c2, text="Gestiona los 8 servicios críticos para conexiones TLS y sincronización de partidas.", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(2, 8))
-    lbl_net = tk.Label(c2, text="Comprobando...", bg=SURFACE, fg=TEXT, font=("Consolas", 9))
+    tk.Label(c2, text=tr("Internet y guardado en la nube (Steam Cloud / HTTPS)", "Internet & Cloud Sync (Steam Cloud / HTTPS)"), bg=SURFACE, fg=TEXT, font=("Segoe UI", 10, "bold")).pack(anchor="w")
+    tk.Label(c2, text=tr("Gestiona los 8 servicios críticos para conexiones TLS y sincronización de partidas.", "Manages the 8 core services for TLS connections and cloud sync."), bg=SURFACE, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(2, 8))
+    lbl_net = tk.Label(c2, text=tr("Comprobando...", "Checking..."), bg=SURFACE, fg=TEXT, font=("Consolas", 9))
     lbl_net.pack(anchor="w", pady=(0, 8))
     r2 = tk.Frame(c2, bg=SURFACE)
     r2.pack(fill="x")
-    make_btn(r2, "Reparar red y nube", lambda: callbacks["enable_cloud"](refresh), "primary").pack(side="left", padx=(0, 8))
-    make_btn(r2, "Modo ahorro red", lambda: callbacks["minimal_net"](refresh), "neutral").pack(side="left", padx=(0, 8))
-    make_btn(r2, "Probar HTTPS (443)", callbacks["test_https"], "neutral").pack(side="left", padx=(0, 8))
-    make_btn(r2, "Arreglar Steam Cloud", callbacks["repair_steam"], "neutral").pack(side="left", padx=(0, 8))
-    make_btn(r2, "Ver 8 servicios", lambda: show_net_details(root), "neutral").pack(side="right")
+    make_btn(r2, tr("Reparar red y nube", "Repair net & cloud"), lambda: callbacks["enable_cloud"](refresh), "primary").pack(side="left", padx=(0, 8))
+    make_btn(r2, tr("Modo ahorro red", "Minimal net mode"), lambda: callbacks["minimal_net"](refresh), "neutral").pack(side="left", padx=(0, 8))
+    make_btn(r2, tr("Probar HTTPS (443)", "Test HTTPS (443)"), callbacks["test_https"], "neutral").pack(side="left", padx=(0, 8))
+    make_btn(r2, tr("Arreglar Steam Cloud", "Fix Steam Cloud"), callbacks["repair_steam"], "neutral").pack(side="left", padx=(0, 8))
+    make_btn(r2, tr("Ver 8 servicios", "View 8 services"), lambda: show_net_details(root), "neutral").pack(side="right")
 
     def refresh():
         if not win.winfo_exists():

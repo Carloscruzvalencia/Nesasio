@@ -5,6 +5,7 @@ import threading
 import tkinter as tk
 from tkinter import messagebox
 
+from i18n import tr
 from panels import (
     ACCENT,
     BG,
@@ -18,9 +19,28 @@ from panels import (
     ZEBRA_ALT,
     make_btn,
 )
+from safety_guard import record_audit_event
 from win_api import folder_size_bytes, format_bytes, run_ps_elevated
 
 _CLEANER_TASK = "NesasioAutoCleanup"
+
+
+_SAFE_RM_HELPER = r"""
+function Remove-NesasioSafeContents([string]$DirPath, [string]$Filter = "*") {
+    if ([string]::IsNullOrWhiteSpace($DirPath)) {
+        Write-Output "[AVISO] Ruta vacía omitida por seguridad."
+        return
+    }
+    $resolved = $DirPath.Trim().TrimEnd('\')
+    if ($resolved.Length -le 3 -or $resolved -match '^[A-Za-z]:$') {
+        Write-Output "[AVISO] Ruta raíz protegida omitida: $resolved"
+        return
+    }
+    if (-not (Test-Path -LiteralPath $resolved)) { return }
+    Get-ChildItem -LiteralPath $resolved -Filter $Filter -Force -ErrorAction SilentlyContinue |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+}
+""".strip()
 
 
 def _get_cleaner_specs():
@@ -28,21 +48,21 @@ def _get_cleaner_specs():
     la = os.environ.get("LOCALAPPDATA", "")
     pd = os.environ.get("PROGRAMDATA", r"C:\ProgramData")
     return [
-        ("temp", "Clean Temporary Files", "Temporales de usuario y Windows\\Temp", [(os.environ.get("TEMP", ""), None), (os.path.join(wd, "Temp"), None)],
-         "Remove-Item -Path \"$env:TEMP\\*\", \"$env:WINDIR\\Temp\\*\" -Recurse -Force -ErrorAction SilentlyContinue"),
-        ("prefetch", "Clean Prefetch Files", "Archivos en C:\\Windows\\Prefetch", [(os.path.join(wd, "Prefetch"), None)],
-         "Remove-Item -Path \"$env:WINDIR\\Prefetch\\*\" -Recurse -Force -ErrorAction SilentlyContinue"),
-        ("recycle", "Empty Recycle Bin", "Vacía permanentemente la Papelera", [], "Clear-RecycleBin -Force -ErrorAction SilentlyContinue"),
-        ("wucache", "Clean Windows Update Cache", "C:\\Windows\\SoftwareDistribution\\Download", [(os.path.join(wd, "SoftwareDistribution", "Download"), None)],
+        ("temp", tr("Limpiar temporales", "Clean Temporary Files"), tr("Temporales de usuario y Windows\\Temp", "User and Windows\\Temp files"), [(os.environ.get("TEMP", ""), None), (os.path.join(wd, "Temp"), None)],
+         "Remove-NesasioSafeContents $env:TEMP; Remove-NesasioSafeContents (Join-Path $env:WINDIR 'Temp')"),
+        ("prefetch", tr("Limpiar Prefetch", "Clean Prefetch Files"), tr("Archivos en C:\\Windows\\Prefetch", "Files in C:\\Windows\\Prefetch"), [(os.path.join(wd, "Prefetch"), None)],
+         "Remove-NesasioSafeContents (Join-Path $env:WINDIR 'Prefetch')"),
+        ("recycle", tr("Vaciar Papelera", "Empty Recycle Bin"), tr("Vacía permanentemente la Papelera", "Permanently empties the Recycle Bin"), [], "Clear-RecycleBin -Force -ErrorAction SilentlyContinue"),
+        ("wucache", tr("Caché Windows Update", "Clean Windows Update Cache"), "C:\\Windows\\SoftwareDistribution\\Download", [(os.path.join(wd, "SoftwareDistribution", "Download"), None)],
          ("$r = ((Get-Service wuauserv -ErrorAction SilentlyContinue).Status -eq 'Running'); Stop-Service wuauserv,bits -Force -ErrorAction SilentlyContinue; "
-          "Remove-Item -Path \"$env:WINDIR\\SoftwareDistribution\\Download\\*\" -Recurse -Force -ErrorAction SilentlyContinue; if ($r) { Start-Service wuauserv -ErrorAction SilentlyContinue }")),
-        ("thumbs", "Clear Thumbnail Cache", "Caché de miniaturas thumbcache_*.db", [(os.path.join(la, "Microsoft", "Windows", "Explorer"), "thumbcache_*.db")],
-         "Remove-Item -Path \"$env:LOCALAPPDATA\\Microsoft\\Windows\\Explorer\\thumbcache_*.db\" -Force -ErrorAction SilentlyContinue"),
-        ("wer", "Clear Error Reports", "Volcados CrashDumps y reportes WER", [
+          "Remove-NesasioSafeContents (Join-Path $env:WINDIR 'SoftwareDistribution\\Download'); if ($r) { Start-Service wuauserv -ErrorAction SilentlyContinue }")),
+        ("thumbs", tr("Caché de miniaturas", "Clear Thumbnail Cache"), tr("Caché thumbcache_*.db del Explorador", "Explorer thumbcache_*.db cache"), [(os.path.join(la, "Microsoft", "Windows", "Explorer"), "thumbcache_*.db")],
+         "Remove-NesasioSafeContents (Join-Path $env:LOCALAPPDATA 'Microsoft\\Windows\\Explorer') 'thumbcache_*.db'"),
+        ("wer", tr("Reportes de error", "Clear Error Reports"), tr("Volcados CrashDumps y reportes WER", "CrashDumps and WER reports"), [
             (os.path.join(la, "CrashDumps"), None),
             (os.path.join(pd, "Microsoft", "Windows", "WER", "ReportQueue"), None),
             (os.path.join(pd, "Microsoft", "Windows", "WER", "ReportArchive"), None),
-        ], "Remove-Item -Path \"$env:LOCALAPPDATA\\CrashDumps\\*\", \"$env:ProgramData\\Microsoft\\Windows\\WER\\ReportQueue\\*\", \"$env:ProgramData\\Microsoft\\Windows\\WER\\ReportArchive\\*\" -Recurse -Force -ErrorAction SilentlyContinue"),
+        ], "Remove-NesasioSafeContents (Join-Path $env:LOCALAPPDATA 'CrashDumps'); Remove-NesasioSafeContents (Join-Path $env:ProgramData 'Microsoft\\Windows\\WER\\ReportQueue'); Remove-NesasioSafeContents (Join-Path $env:ProgramData 'Microsoft\\Windows\\WER\\ReportArchive')"),
     ]
 
 
@@ -62,7 +82,7 @@ def _query_schedule_task():
 
 
 def _write_cleanup_task_ps(auto_script, cleaners, days):
-    lines = [f"# Auditor Deter - Limpieza automatica cada {days} dia(s)", "$ErrorActionPreference = 'SilentlyContinue'"]
+    lines = [f"# Nesasio - Limpieza automatica cada {days} dia(s)", "$ErrorActionPreference = 'SilentlyContinue'", _SAFE_RM_HELPER]
     for _cid, title, _desc, _paths, cmd in cleaners:
         lines.extend([f"# {title}", cmd])
     with open(auto_script, "w", encoding="utf-8") as fh:
@@ -195,21 +215,26 @@ def _build_quick_clean_tab(q_tab, win, root, base_dir, status_bar):
     def run_clean():
         chosen = [(t, c) for v, t, c in vars_map.values() if v.get()]
         if not chosen:
-            messagebox.showinfo("Sin selección", "Marca al menos una categoría.")
+            messagebox.showinfo(tr("Sin selección", "No selection"), tr("Marca al menos una categoría.", "Select at least one category."))
             return
-        status_bar.start(f"Limpiando {len(chosen)} categorías")
-        cmds = [line for t, c in chosen for line in (f"Write-Output 'Limpiando: {t}'", c)]
+        status_bar.start(tr(f"Limpiando {len(chosen)} categorías", f"Cleaning {len(chosen)} categories"))
+        cmds = [_SAFE_RM_HELPER] + [line for t, c in chosen for line in (f"Write-Output 'Limpiando: {t}'", c)]
+
+        def _after_clean(ok, _l):
+            record_audit_event("cleaner_run", target=", ".join(t for t, _ in chosen), outcome="ok" if ok else "error")
+            root.after(0, lambda: (status_bar.finish(ok, tr("Limpieza completada", "Cleanup completed") if ok else tr("Limpieza cancelada o con errores", "Cleanup cancelled or failed")), win.winfo_exists() and calc_sizes()))
+
         run_ps_elevated(
             "\n".join(cmds), visible=False, cwd=base_dir,
-            on_done=lambda ok, _l: root.after(0, lambda: (status_bar.finish(ok, "Limpieza completada" if ok else "Limpieza cancelada o con errores"), win.winfo_exists() and calc_sizes())),
+            on_done=_after_clean,
             on_progress=lambda ln: root.after(0, lambda: status_bar.update_detail(ln)),
         )
 
     query_auto_schedule = _build_cleaner_schedule_box(q_tab, win, root, base_dir, status_bar, cleaners)
     bottom = tk.Frame(q_tab, bg=BG)
     bottom.pack(fill="x", padx=12, pady=(0, 12))
-    make_btn(bottom, "Recalcular", calc_sizes, "neutral", 10, 5, 9).pack(side="left")
-    make_btn(bottom, "Limpiar seleccionados ahora", run_clean, "primary", 14, 5, 9).pack(side="right")
+    make_btn(bottom, tr("Recalcular", "Recalculate"), calc_sizes, "neutral", 10, 5, 9).pack(side="left")
+    make_btn(bottom, tr("Limpiar seleccionados ahora", "Clean selected now"), run_clean, "primary", 14, 5, 9).pack(side="right")
     return calc_sizes, query_auto_schedule
 
 
@@ -217,7 +242,7 @@ def open_cleaner_panel(root, base_dir, status_bar):
     from software_cleaner_panel import build_deep_cleaner_views
 
     win = tk.Toplevel(root)
-    win.title("Limpieza del Sistema")
+    win.title(tr("Limpieza del Sistema", "System Cleaner"))
     win.geometry("860x560")
     win.minsize(760, 500)
     win.configure(bg=BG)

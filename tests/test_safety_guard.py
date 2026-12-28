@@ -72,6 +72,40 @@ class TestSafetyGuard(unittest.TestCase):
             self.assertEqual(data["action"], "unit_test")
             self.assertIn("restore_hint", data)
 
+    def test_04_local_audit_trail_jsonl(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = safety_guard.record_audit_event(
+                "terms_accepted_clickwrap",
+                target="terms_accepted_v5",
+                detail="18+ advanced user",
+                outcome="accepted",
+                base_dir=tmp,
+            )
+            self.assertTrue(os.path.isfile(log_path))
+            self.assertTrue(log_path.endswith(os.path.join("logs", "audit_trail.jsonl")))
+            with open(log_path, encoding="utf-8") as fh:
+                lines = [json.loads(ln) for ln in fh if ln.strip()]
+            self.assertGreaterEqual(len(lines), 1)
+            entry = lines[0]
+            for key in ("ts_utc", "ts_local", "app_version", "os_version", "python_version", "event", "outcome"):
+                self.assertIn(key, entry)
+            self.assertEqual(entry["event"], "terms_accepted_clickwrap")
+            self.assertEqual(entry["outcome"], "accepted")
+
+    def test_05_os_compatibility_check(self):
+        ok, _, _ = safety_guard.check_os_compatibility(os_name="nt", win_ver=(10, 0, 26100), machine="AMD64", py_ver=(3, 11))
+        self.assertTrue(ok)
+        ok_old_win, es_msg, en_msg = safety_guard.check_os_compatibility(os_name="nt", win_ver=(6, 1, 7601), machine="AMD64", py_ver=(3, 11))
+        self.assertFalse(ok_old_win)
+        self.assertIn("Windows", es_msg)
+        self.assertIn("Windows", en_msg)
+        ok_linux, _, _ = safety_guard.check_os_compatibility(os_name="posix", win_ver=(10, 0, 26100), machine="x86_64", py_ver=(3, 11))
+        self.assertFalse(ok_linux)
+        ok_32, _, _ = safety_guard.check_os_compatibility(os_name="nt", win_ver=(10, 0, 26100), machine="x86", py_ver=(3, 11))
+        self.assertFalse(ok_32)
+        ok_py, _, _ = safety_guard.check_os_compatibility(os_name="nt", win_ver=(10, 0, 26100), machine="AMD64", py_ver=(3, 9))
+        self.assertFalse(ok_py)
+
 
 if __name__ == "__main__":
     unittest.main()

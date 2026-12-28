@@ -1,5 +1,8 @@
 #Requires -RunAsAdministrator
 $ErrorActionPreference = "SilentlyContinue"
+$NesasioBackupDir = Join-Path $PSScriptRoot ("backups\" + (Get-Date -Format "yyyyMMdd_HHmmss") + "_optimize_system")
+New-Item -ItemType Directory -Force -Path $NesasioBackupDir | Out-Null
+Write-Host "[OK] Carpeta de respaldo .reg: $NesasioBackupDir" -ForegroundColor DarkGreen
 
 function Invoke-AsSystem {
     param(
@@ -27,6 +30,7 @@ function Disable-TargetService {
         [string]$StartupType = "Disabled"
     )
 
+    if ([string]::IsNullOrWhiteSpace($ServiceName)) { return "invalid" }
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if (-not $svc) { return "missing" }
 
@@ -34,6 +38,26 @@ function Disable-TargetService {
     $scStart = if ($StartupType -eq "Manual") { "demand" } else { "disabled" }
     $regPath = "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName"
     $regNative = "HKLM\SYSTEM\CurrentControlSet\Services\$ServiceName"
+
+    # Blindaje [SYSTEM]: nunca tocar drivers (Type 1/2/8) ni servicios Boot/System (Start 0/1)
+    if (Test-Path $regPath) {
+        $props = Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue
+        if ($props.Start -in 0, 1) {
+            Write-Host "    [SHIELD SYSTEM] Omitido (Start=$($props.Start)): $ServiceName" -ForegroundColor Yellow
+            return "shielded"
+        }
+        if ($props.Type -and (($props.Type -band 0x0B) -ne 0)) {
+            Write-Host "    [SHIELD SYSTEM] Omitido (Driver Type=0x$($props.Type.ToString('X'))): $ServiceName" -ForegroundColor Yellow
+            return "shielded"
+        }
+        if ($props.ImagePath -and ($props.ImagePath -match '\.sys\b')) {
+            Write-Host "    [SHIELD SYSTEM] Omitido (Imagen .sys): $ServiceName" -ForegroundColor Yellow
+            return "shielded"
+        }
+        $safeName = $ServiceName -replace '[^A-Za-z0-9_\-]', '_'
+        & reg.exe export "$regNative" (Join-Path $NesasioBackupDir "svc_$safeName.reg") /y 2>$null | Out-Null
+    }
+
     $startAntes = if (Test-Path $regPath) { (Get-ItemProperty -Path $regPath -Name "Start" -ErrorAction SilentlyContinue).Start } else { $null }
     $necesitaCambio = ($svc.Status -ne "Stopped" -or $svc.StartType -ne $StartupType -or $startAntes -ne $startValue)
 

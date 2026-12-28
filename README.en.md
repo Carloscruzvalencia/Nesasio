@@ -24,7 +24,8 @@
 
 > [!CAUTION]
 > **DANGER: THIS APP CAN DAMAGE AND DISABLE YOUR DEVICE. USE IT AT YOUR OWN RISK.**
-> Nesasio modifies Windows services, Registry keys, scheduled tasks, Firewall rules, drivers, and processes. Misuse can **damage the kernel, corrupt the boot chain, render the operating system unusable, or cause data loss**. **Create a full backup and a System Restore Point before changing anything.**
+> **Exclusively for advanced users and system administrators aged 18 or older.**
+> Nesasio modifies critical Windows settings with Administrator and `SYSTEM` privileges (services, Registry keys, scheduled tasks, Firewall rules, security/HVCI policies, and files). Misuse can cause **critical boot failures, render the operating system unusable, cause data loss, or void the manufacturer warranty**. **Create a full backup and a System Restore Point before changing anything.**
 
 ---
 
@@ -70,8 +71,8 @@ Typical ranges on a standard Windows 10/11 installation (**actual gains depend o
 
 ## Installation & Quick Start
 
-- **Requirements**: Windows 10/11 (64-bit) and **Python 3.10+** in `PATH` (zero external `pip` packages).
-- **Direct download**: grab **`Nesasio-v2.0.0.zip`** from [**Releases (v2.0.0)**](https://github.com/Carloscruzvalencia/Nesasio/releases/latest), optionally verify `SHA256SUMS.txt`, extract, and double-click **`Nesasio.bat`**.
+- **Requirements**: Windows 10/11 (64-bit) and **Python 3.10+** in `PATH` (zero external `pip` packages). Requires **Administrator (UAC)** because Windows mandates it to manage services, `HKLM` Registry, Firewall, and ETW.
+- **Direct download**: grab **`Nesasio-v2.1.1.zip`** from [**Releases (v2.1.1)**](https://github.com/Carloscruzvalencia/Nesasio/releases/latest), verify `SHA256SUMS.txt`, extract, and double-click **`Nesasio.bat`**.
 
 ```cmd
 :: Silent launch (no console window)
@@ -87,13 +88,14 @@ python -B app\auditor_gui.py
 
 ## Changelog
 
-See the full release history in **[CHANGELOG.md](CHANGELOG.md)** (`v1.0.0` → `v2.1.0`).
+See the full release history in **[CHANGELOG.md](CHANGELOG.md)** (`v1.0.0` → `v2.1.1`).
 
 ---
 
 ## Privacy, Disclaimer & License
 
-- **Privacy & Honesty ([PRIVACY.md](PRIVACY.md))**: 100% local execution, zero telemetry, zero analytics, and **zero user data extracted or used for AI training**.
-- **EULA & Disclaimer ([EULA.md](EULA.md) · [DISCLAIMER.md](DISCLAIMER.md))**: explicit clickwrap acceptance, typed confirmation (`CONFIRM`) for destructive actions, and automatic local `.reg` backups in `app/backups/`. Liability limited to the maximum extent permitted by applicable law (preserving willful misconduct, gross negligence, and mandatory statutory consumer rights). Always create a full backup and a System Restore Point before applying changes.
+- **External Recovery ([RECOVERY.md](RECOVERY.md))**: step-by-step recovery from WinRE / Safe Mode without opening Nesasio. No "1-click clean rollback" is promised.
+- **Privacy & Honesty ([PRIVACY.md](PRIVACY.md))**: 100% local execution, zero telemetry, zero analytics, zero automatic crash reports, and **zero user data extracted or used for AI training**.
+- **EULA & Disclaimer ([EULA.md](EULA.md) · [DISCLAIMER.md](DISCLAIMER.md))**: explicit 18+ clickwrap acceptance, typed confirmation (`CONFIRM`), local `.reg` backups, local audit trail (`audit_trail.jsonl`), and strict Windows 10/11 x64 environment lock. Free non-commercial open-source software (MIT) with statutory liability savings clause. Verify official downloads with `SHA256SUMS.txt`.
 - **Security ([SECURITY.md](SECURITY.md))**: GitHub Private Vulnerability Reporting enabled, or contact [a2carcruzinfo@gmail.com](mailto:a2carcruzinfo@gmail.com).
 - **License**: free and open-source under the **MIT License** ([LICENSE](LICENSE)).
