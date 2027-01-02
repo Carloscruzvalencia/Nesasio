@@ -74,6 +74,10 @@ class TestShieldRules(unittest.TestCase):
         self.assertIsNone(audit_engine.build_enable_cmd(it))
         self.assertIsNone(audit_engine.build_stop_cmd(it))
         self.assertIsNone(audit_engine.build_delete_cmd(it))
+        self.assertIsNotNone(audit_engine.build_disable_cmd(it, allow_override=True))
+        self.assertIsNotNone(audit_engine.build_stop_cmd(it, allow_override=True))
+        self.assertIsNotNone(audit_engine.build_delete_cmd(it, allow_override=True))
+        self.assertIsNotNone(audit_engine.build_enable_cmd(it, allow_override=True))
         svcs = {"diskch34.etc": ("diskch34.etc", 4, 100)}
         self.assertFalse(audit_engine.neutralize_item(it, svcs))
         self.assertFalse(audit_engine.force_stop_item(it, svcs, {}))

@@ -88,6 +88,7 @@ def build_batch_ps_script(action_verb, entries):
 class AuditItem:
     __slots__ = (
         "active_seconds",
+        "auto_disables",
         "auto_stops",
         "categoria",
         "descubierto",
@@ -127,6 +128,7 @@ class AuditItem:
         self.impacto = get_item_impact(nombre, kind)
         self.inicios = 0
         self.auto_stops = 0
+        self.auto_disables = 0
         self.active_seconds = 0.0
         self.ultimo_inicio = "-"
         self.is_active_now = False
@@ -146,6 +148,7 @@ class AuditItem:
     def reset(self):
         self.inicios = 0
         self.auto_stops = 0
+        self.auto_disables = 0
         self.active_seconds = 0.0
         self.ultimo_inicio = "-"
         self.is_active_now = False
@@ -254,24 +257,37 @@ def svc_pattern(it):
     return (f"{it.nombre}*" if it.kind == "usr" else it.nombre).replace("'", "''")
 
 
-def build_disable_cmd(it):
-    if is_item_shielded(it) or it.kind == "asep":
+def build_disable_cmd(it, allow_override=False):
+    if (is_item_shielded(it) and not allow_override) or it.kind == "asep":
         return None
     if it.kind in SVC_KINDS:
         pat, tpl = svc_pattern(it), it.nombre.replace("'", "''")
         ps = (
-            f"Get-Service -Name '{pat}' -ErrorAction SilentlyContinue | ForEach-Object {{ "
-            "if (Get-Command Stop-NesasioService -ErrorAction SilentlyContinue) { Stop-NesasioService $_.Name } else { Stop-Service $_.Name -Force -ErrorAction SilentlyContinue }; "
-            "Set-Service $_.Name -StartupType Disabled -ErrorAction SilentlyContinue; "
-            "sc.exe config $_.Name start= disabled | Out-Null; sc.exe failure $_.Name reset= 0 actions= \"\" | Out-Null; "
-            "$r = 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\' + $_.Name; "
-            "if (Test-Path $r) { Set-ItemProperty $r -Name Start -Value 4 -Type DWord -Force -ErrorAction SilentlyContinue; "
+            f"$__svcs = @(Get-Service -Name '{pat}' -ErrorAction SilentlyContinue); "
+            f"if ($__svcs.Count -eq 0) {{ Write-Output '[ERROR] {tpl}: Servicio no encontrado o sin permisos' }}; "
+            "$__svcs | ForEach-Object { "
+            "$__n = $_.Name; $__errs = @(); "
+            "if (Get-Command Stop-NesasioService -ErrorAction SilentlyContinue) { Stop-NesasioService $__n } else { Stop-Service $__n -Force -ErrorAction SilentlyContinue }; "
+            "try { Set-Service $__n -StartupType Disabled -ErrorAction Stop } catch { $__errs += $_.Exception.Message }; "
+            "$__scOut = (& sc.exe config $__n start= disabled 2>&1 | Out-String).Trim(); $__scRc = $LASTEXITCODE; "
+            "if ($__scRc -ne 0) { $__errs += \"sc config ($__scRc): $__scOut\" }; "
+            "& sc.exe failure $__n reset= 0 actions= \"\" 2>&1 | Out-Null; "
+            "$r = 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\' + $__n; "
+            "if (Test-Path $r) { "
+            "try { Set-ItemProperty $r -Name Start -Value 4 -Type DWord -Force -ErrorAction Stop } catch { $__errs += $_.Exception.Message }; "
             "Set-ItemProperty $r -Name DelayedAutostart -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue; "
             "Remove-Item ($r + '\\TriggerInfo') -Recurse -Force -ErrorAction SilentlyContinue }; "
-            "Write-Output \"[OK] Deshabilitado servicio: $($_.Name)\" }"
+            "$__chk = (Get-ItemProperty -Path $r -Name Start -ErrorAction SilentlyContinue).Start; "
+            "if ($__chk -ne 4) { "
+            "$__why = if ($__errs.Count) { ($__errs -join ' | ') } else { 'Acceso denegado / protegido por Windows' }; "
+            "Write-Output \"[ERROR] ${__n}: No se pudo deshabilitar (Start=$__chk) — $__why\" "
+            "} else { Write-Output \"[OK] Deshabilitado servicio: $__n (Start=4)\" } }"
         )
         if it.kind == "usr":
-            ps += f"; reg.exe add 'HKLM\\SYSTEM\\CurrentControlSet\\Services\\{tpl}' /v Start /t REG_DWORD /d 4 /f | Out-Null"
+            ps += (
+                f"; $__ro = (& reg.exe add 'HKLM\\SYSTEM\\CurrentControlSet\\Services\\{tpl}' /v Start /t REG_DWORD /d 4 /f 2>&1 | Out-String).Trim(); "
+                f"if ($LASTEXITCODE -ne 0) {{ Write-Output \"[ERROR] {tpl} (plantilla): $__ro\" }}"
+            )
         return ps
     if it.kind == "proc":
         exe = it.nombre if it.nombre.lower().endswith(".exe") else f"{it.nombre}.exe"
@@ -279,19 +295,31 @@ def build_disable_cmd(it):
         extra = ""
         if it.nombre.lower() == "crossdeviceresume":
             extra = (
-                "reg.exe add 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\CrossDeviceResume\\Configuration' /v IsResumeAllowed /t REG_DWORD /d 0 /f | Out-Null; "
-                "reg.exe add 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\CrossDeviceResume\\Configuration' /v IsOneDriveResumeAllowed /t REG_DWORD /d 0 /f | Out-Null; "
+                "reg.exe add 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\CrossDeviceResume\\Configuration' /v IsResumeAllowed /t REG_DWORD /d 0 /f 2>&1 | Out-Null; "
+                "reg.exe add 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\CrossDeviceResume\\Configuration' /v IsOneDriveResumeAllowed /t REG_DWORD /d 0 /f 2>&1 | Out-Null; "
             )
         return (
             f"taskkill.exe /F /IM '{exe_esc}' /T 2>$null | Out-Null; {extra}"
-            f"reg.exe add 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\{exe_esc}' /v Debugger /t REG_SZ /d 'C:\\Windows\\System32\\systray.exe' /f | Out-Null; "
-            f"Write-Output '[OK] Proceso bloqueado (IFEO): {exe_esc}'"
+            f"$__ro = (& reg.exe add 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\{exe_esc}' /v Debugger /t REG_SZ /d 'C:\\Windows\\System32\\systray.exe' /f 2>&1 | Out-String).Trim(); "
+            f"if ($LASTEXITCODE -ne 0) {{ Write-Output \"[ERROR] {exe_esc} (IFEO): código $LASTEXITCODE — $__ro\" }} "
+            f"else {{ Write-Output '[OK] Proceso bloqueado (IFEO): {exe_esc}' }}"
         )
     if it.kind == "task":
         t_esc = it.nombre.replace("'", "''")
         if it.nombre.endswith("\\"):
-            return f"Get-ScheduledTask -TaskPath '{t_esc.rstrip(chr(92))}\\*' -ErrorAction SilentlyContinue | Disable-ScheduledTask | Out-Null; Write-Output '[OK] Deshabilitada ruta: {t_esc}'"
-        return f"schtasks.exe /Change /TN '{t_esc}' /DISABLE | Out-Null; Write-Output '[OK] Deshabilitada tarea: {t_esc}'"
+            return (
+                f"$__ts = @(Get-ScheduledTask -TaskPath '{t_esc.rstrip(chr(92))}\\*' -ErrorAction SilentlyContinue); "
+                "if ($__ts.Count -eq 0) { Write-Output '[AVISO] Sin tareas en ruta' }; "
+                "$__ts | ForEach-Object { try { Disable-ScheduledTask -InputObject $_ -ErrorAction Stop | Out-Null; Write-Output \"[OK] Deshabilitada: $($_.TaskName)\" } "
+                "catch { Write-Output \"[ERROR] $($_.TaskName): $($_.Exception.Message)\" } }"
+            )
+        return (
+            f"$__to = (& schtasks.exe /Change /TN '{t_esc}' /DISABLE 2>&1 | Out-String).Trim(); $__trc = $LASTEXITCODE; "
+            f"if ($__trc -ne 0) {{ Write-Output \"[ERROR] {t_esc}: código $__trc — $__to\" }} "
+            f"else {{ $__st = (& schtasks.exe /Query /TN '{t_esc}' /FO CSV /NH 2>$null | Out-String).Trim(); "
+            f"if ($__st -match 'Deshabilitad|Disabled') {{ Write-Output '[OK] Deshabilitada y verificada tarea: {t_esc}' }} "
+            f"else {{ Write-Output \"[ERROR] {t_esc}: Windows no confirmó estado Deshabilitada ($__st)\" }} }}"
+        )
     if it.kind == "reg" and it.extra_path:
         rn = re.sub(r"^HK(LM|CU):\\", r"HK\1\\", it.extra_path, flags=re.IGNORECASE)
         v = int(it.expected_dword)
@@ -311,58 +339,99 @@ def build_disable_cmd(it):
     return None
 
 
-def build_enable_cmd(it):
-    if is_item_shielded(it) or it.kind == "asep":
+def build_enable_cmd(it, allow_override=False):
+    if (is_item_shielded(it) and not allow_override) or it.kind == "asep":
         return None
     if it.kind in SVC_KINDS:
+        pat, tpl = svc_pattern(it), it.nombre.replace("'", "''")
         ps = (
-            f"Get-Service -Name '{svc_pattern(it)}' -ErrorAction SilentlyContinue | ForEach-Object {{ "
-            "Set-Service $_.Name -StartupType Automatic -ErrorAction SilentlyContinue; "
-            "reg.exe add \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\$($_.Name)\" /v Start /t REG_DWORD /d 2 /f | Out-Null; "
-            "if (Get-Command Start-NesasioService -ErrorAction SilentlyContinue) { Start-NesasioService $_.Name } else { Start-Service $_.Name -ErrorAction SilentlyContinue }; "
-            "Write-Output \"[OK] Habilitado: $($_.Name)\" }}"
+            f"$__svcs = @(Get-Service -Name '{pat}' -ErrorAction SilentlyContinue); "
+            f"if ($__svcs.Count -eq 0) {{ Write-Output '[ERROR] {tpl}: Servicio no encontrado o sin permisos' }}; "
+            "$__svcs | ForEach-Object { "
+            "$__n = $_.Name; "
+            "$__ro = (& reg.exe add \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\$__n\" /v Start /t REG_DWORD /d 2 /f 2>&1 | Out-String).Trim(); $__rc = $LASTEXITCODE; "
+            "Set-Service $__n -StartupType Automatic -ErrorAction SilentlyContinue; "
+            "if ($__rc -ne 0) { Write-Output \"[ERROR] ${__n}: No se pudo habilitar ($__rc) — $__ro\" } else { "
+            "if (Get-Command Start-NesasioService -ErrorAction SilentlyContinue) { Start-NesasioService $__n } else { Start-Service $__n -ErrorAction SilentlyContinue }; "
+            "Write-Output \"[OK] Habilitado: $__n\" } }"
         )
         if it.kind == "usr":
-            ps += f"; reg.exe add 'HKLM\\SYSTEM\\CurrentControlSet\\Services\\{it.nombre}' /v Start /t REG_DWORD /d 2 /f | Out-Null"
+            ps += (
+                f"; $__ro = (& reg.exe add 'HKLM\\SYSTEM\\CurrentControlSet\\Services\\{tpl}' /v Start /t REG_DWORD /d 2 /f 2>&1 | Out-String).Trim(); "
+                f"if ($LASTEXITCODE -ne 0) {{ Write-Output \"[ERROR] {tpl} (plantilla): $__ro\" }}"
+            )
         return ps
     if it.kind == "proc":
         exe = it.nombre if it.nombre.lower().endswith(".exe") else f"{it.nombre}.exe"
         exe_esc = exe.replace("'", "''")
-        return f"reg.exe delete 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\{exe_esc}' /v Debugger /f 2>$null | Out-Null; Write-Output '[OK] Proceso desbloqueado (IFEO): {exe_esc}'"
+        return (
+            f"$__ro = (& reg.exe delete 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\{exe_esc}' /v Debugger /f 2>&1 | Out-String).Trim(); "
+            f"if ($LASTEXITCODE -ne 0 -and $__ro -notmatch 'no pudo encontrar|unable to find') {{ Write-Output \"[ERROR] {exe_esc}: código $LASTEXITCODE — $__ro\" }} "
+            f"else {{ Write-Output '[OK] Proceso desbloqueado (IFEO): {exe_esc}' }}"
+        )
     if it.kind == "task":
         t_esc = it.nombre.replace("'", "''")
         if it.nombre.endswith("\\"):
-            return f"Get-ScheduledTask -TaskPath '{t_esc.rstrip(chr(92))}\\*' -ErrorAction SilentlyContinue | Enable-ScheduledTask | Out-Null; Write-Output '[OK] Habilitada ruta: {t_esc}'"
-        return f"schtasks.exe /Change /TN '{t_esc}' /ENABLE | Out-Null; Write-Output '[OK] Habilitada tarea: {t_esc}'"
+            return (
+                f"Get-ScheduledTask -TaskPath '{t_esc.rstrip(chr(92))}\\*' -ErrorAction SilentlyContinue | ForEach-Object {{ "
+                "try { Enable-ScheduledTask -InputObject $_ -ErrorAction Stop | Out-Null; Write-Output \"[OK] Habilitada: $($_.TaskName)\" } "
+                "catch { Write-Output \"[ERROR] $($_.TaskName): $($_.Exception.Message)\" } }"
+            )
+        return (
+            f"$__to = (& schtasks.exe /Change /TN '{t_esc}' /ENABLE 2>&1 | Out-String).Trim(); "
+            f"if ($LASTEXITCODE -ne 0) {{ Write-Output \"[ERROR] {t_esc}: código $LASTEXITCODE — $__to\" }} "
+            f"else {{ Write-Output '[OK] Habilitada tarea: {t_esc}' }}"
+        )
     return None
 
 
-def build_stop_cmd(it):
-    if is_item_shielded(it) or it.kind == "asep":
+def build_stop_cmd(it, allow_override=False):
+    if (is_item_shielded(it) and not allow_override) or it.kind == "asep":
         return None
     if it.kind in SVC_KINDS:
+        pat, tpl = svc_pattern(it), it.nombre.replace("'", "''")
         return (
-            f"Get-Service -Name '{svc_pattern(it)}' -ErrorAction SilentlyContinue | ForEach-Object {{ "
-            "if (Get-Command Stop-NesasioService -ErrorAction SilentlyContinue) { Stop-NesasioService $_.Name } else { Stop-Service $_.Name -Force -ErrorAction SilentlyContinue }; "
-            "Write-Output \"[OK] Detenido: $($_.Name)\" }}"
+            f"$__svcs = @(Get-Service -Name '{pat}' -ErrorAction SilentlyContinue); "
+            f"if ($__svcs.Count -eq 0) {{ Write-Output '[ERROR] {tpl}: Servicio no encontrado o sin permisos' }}; "
+            "$__svcs | ForEach-Object { "
+            "$__n = $_.Name; "
+            "if (Get-Command Stop-NesasioService -ErrorAction SilentlyContinue) { Stop-NesasioService $__n } else { Stop-Service $__n -Force -ErrorAction SilentlyContinue }; "
+            "$__after = Get-Service -Name $__n -ErrorAction SilentlyContinue; "
+            "if ($__after -and $__after.Status -eq 'Running') { Write-Output \"[ERROR] ${__n}: No se pudo detener (sigue activo o sin permisos)\" } "
+            "else { Write-Output \"[OK] Detenido: $__n\" } }"
         )
     if it.kind == "proc":
         exe = it.nombre if it.nombre.lower().endswith(".exe") else f"{it.nombre}.exe"
-        return f"taskkill.exe /F /IM '{exe}' /T 2>$null | Out-Null; Write-Output '[OK] Proceso detenido: {exe}'"
+        exe_no = exe[:-4] if exe.lower().endswith(".exe") else exe
+        return (
+            f"$__ko = (& taskkill.exe /F /IM '{exe}' /T 2>&1 | Out-String).Trim(); $__krc = $LASTEXITCODE; "
+            f"$__alive = @(Get-Process -Name '{exe_no}' -ErrorAction SilentlyContinue); "
+            f"if ($__alive.Count -gt 0) {{ Write-Output \"[ERROR] {exe}: No se pudo cerrar (código $__krc) — $__ko\" }} "
+            f"else {{ Write-Output '[OK] Proceso detenido: {exe}' }}"
+        )
     return None
 
 
-def build_delete_cmd(it):
-    if is_item_shielded(it) or it.kind == "asep":
+def build_delete_cmd(it, allow_override=False):
+    if (is_item_shielded(it) and not allow_override) or it.kind == "asep":
         return None
     if it.kind in SVC_KINDS:
+        pat, tpl = svc_pattern(it), it.nombre.replace("'", "''")
         return (
-            f"Get-Service -Name '{svc_pattern(it)}' -ErrorAction SilentlyContinue | ForEach-Object {{ "
-            "if (Get-Command Stop-NesasioService -ErrorAction SilentlyContinue) { Stop-NesasioService $_.Name } else { Stop-Service $_.Name -Force -ErrorAction SilentlyContinue }; "
-            "sc.exe delete $_.Name | Out-Null; Write-Output \"[OK] Eliminado: $($_.Name)\" }}"
+            f"$__svcs = @(Get-Service -Name '{pat}' -ErrorAction SilentlyContinue); "
+            f"if ($__svcs.Count -eq 0) {{ Write-Output '[ERROR] {tpl}: Servicio no encontrado o sin permisos' }}; "
+            "$__svcs | ForEach-Object { "
+            "$__n = $_.Name; "
+            "if (Get-Command Stop-NesasioService -ErrorAction SilentlyContinue) { Stop-NesasioService $__n } else { Stop-Service $__n -Force -ErrorAction SilentlyContinue }; "
+            "$__do = (& sc.exe delete $__n 2>&1 | Out-String).Trim(); $__drc = $LASTEXITCODE; "
+            "if ($__drc -ne 0) { Write-Output \"[ERROR] ${__n}: No se pudo eliminar (código $__drc) — $__do\" } "
+            "else { Write-Output \"[OK] Eliminado: $__n\" } }"
         )
     if it.kind == "reg" and it.extra_path:
-        return f"Remove-ItemProperty -Path '{it.extra_path}' -Name '{it.nombre}' -Force -ErrorAction SilentlyContinue; Write-Output '[OK] Politica eliminada: {it.nombre}'"
+        return (
+            f"try {{ Remove-ItemProperty -Path '{it.extra_path}' -Name '{it.nombre}' -Force -ErrorAction Stop; Write-Output '[OK] Politica eliminada: {it.nombre}' }} "
+            f"catch {{ Write-Output \"[ERROR] {it.nombre}: $($_.Exception.Message)\" }}"
+        )
     return None
 
 
@@ -492,6 +561,54 @@ def force_stop_item(it, svcs, procs):
             if st in (SERVICE_RUNNING, SERVICE_START_PENDING) and run_cmd_silent(["sc.exe", "stop", svc_name]):
                 did_act = True
     return did_act
+
+
+def force_disable_item(it, svcs, all_tasks_lower=None):
+    """Re-aplica deshabilitado/bloqueo en silencio (nunca toca elementos [SYSTEM] ni ASEP)."""
+    if is_item_shielded(it) or it.kind == "asep":
+        return False
+    did_act = False
+    if it.kind in SVC_KINDS:
+        if it.kind == "wild":
+            needle = it.nombre.strip("*").lower()
+            matches = [v for k, v in svcs.items() if needle in k]
+        elif it.kind == "usr" or it.nombre.endswith("*"):
+            pref = it.nombre.rstrip("*").lower()
+            matches = [v for k, v in svcs.items() if k.startswith(pref)]
+        else:
+            matches = [svcs[it.nombre.lower()]] if it.nombre.lower() in svcs else []
+        if it.kind == "usr":
+            tpl_start = read_service_start(it.nombre)
+            if tpl_start is not None and tpl_start != 4:
+                if run_cmd_silent(["reg.exe", "add", rf"HKLM\SYSTEM\CurrentControlSet\Services\{it.nombre}", "/v", "Start", "/t", "REG_DWORD", "/d", "4", "/f"]):
+                    did_act = True
+        for svc_name, st, _ in matches:
+            cur_start = read_service_start(svc_name)
+            is_run = st in (SERVICE_RUNNING, SERVICE_START_PENDING)
+            if cur_start is not None and cur_start != 4:
+                if run_cmd_silent(["sc.exe", "config", svc_name, "start=", "disabled"]):
+                    did_act = True
+                elif run_cmd_silent(["reg.exe", "add", rf"HKLM\SYSTEM\CurrentControlSet\Services\{svc_name}", "/v", "Start", "/t", "REG_DWORD", "/d", "4", "/f"]):
+                    did_act = True
+            if is_run and run_cmd_silent(["sc.exe", "stop", svc_name]):
+                did_act = True
+        return did_act
+    if it.kind == "proc":
+        exe = it.nombre if it.nombre.lower().endswith(".exe") else f"{it.nombre}.exe"
+        dbg = read_reg_value(rf"HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\{exe}", "Debugger")
+        if not dbg:
+            if run_cmd_silent(["reg.exe", "add", rf"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\{exe}", "/v", "Debugger", "/t", "REG_SZ", "/d", "systray.exe", "/f"]):
+                did_act = True
+        if run_cmd_silent(["taskkill.exe", "/F", "/IM", exe, "/T"]):
+            did_act = True
+        return did_act
+    if it.kind == "task" and not it.nombre.endswith("\\"):
+        if all_tasks_lower is not None:
+            code = all_tasks_lower.get(it.nombre.lower())
+            if code is None or code == "DIS":
+                return False
+        return run_cmd_silent(["schtasks.exe", "/Change", "/TN", it.nombre, "/DISABLE"])
+    return False
 
 
 def discover_and_persist_items(items, lock, discovery_store, svcs, all_tasks):

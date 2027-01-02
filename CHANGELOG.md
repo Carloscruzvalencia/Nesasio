@@ -10,6 +10,33 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y [
 
 ---
 
+## [2.4.0] — 2027-01-02
+
+### Añadido
+- **Escritura en disco por unidad (`C:`, `D:`…) vía ETW** (`app/disk_etw.py`, `app/performance_panel.py`): usa `Microsoft-Windows-Kernel-File` (`FILENAME | FILEIO | CREATE | WRITE | CREATE_NEW_FILE`) y `QueryDosDeviceW` para mostrar qué unidad escribe cada proceso, búsqueda por letra, desglose al pasar el ratón y `?` en escrituras sobre handles abiertos antes de iniciar.
+- **Pestaña embebida `Notificaciones`** (`app/notifications_panel.py`): integrada junto a `Rendimiento | Auditoría | Tareas` con contador ámbar en vivo de reactivaciones, intentos de inicio (Guardián / Auto-Kill / Auto-Rebloqueo) y errores de permisos, con deduplicación temporal y filtros por tipo.
+- **`Persistentes de Windows` y `Deshabilitar para siempre`** (`app/auditor_gui.py`, `app/tasks_panel.py`, `app/audit_engine.py`, `app/i18n.py`): menú contextual y filtros para marcar elementos persistentes con nota de investigación y auto-rebloquear servicios/tareas/IFEO en segundo plano (omitiendo siempre `[SYSTEM]`), con auto-marca tras 3 bucles.
+- **Doble verificación de tareas** (`app/tasks_engine.py`, `app/tasks_panel.py`): botón/menú `Verificar` y post-check automático al deshabilitar (API `Get-ScheduledTask` + XML `<Enabled>` + integridad `TaskCache` + proceso vivo).
+- **Detector de inactividad de red (≥ 5 días)** + selección múltiple y botón **`Bloquear red (Env+Rec)`** en `Rendimiento`.
+- **Bloqueo de disco nativo NTFS/ACL (`Bloq. disco (ACL)`)** (`app/disk_acl_guard.py`): aplica permisos `icacls` sobre archivos/carpetas con backup `previous.acl`.
+- **Instancia única nativa en Windows** (`app/single_instance.py`): Mutex + Evento Win32 de mínimo privilegio que evita duplicados y trae al frente la ventana ya abierta (incluso desde la bandeja) antes de pedir un segundo UAC.
+- **Observaciones comunitarias neutrales** (`data/community_observations.json`): etiqueta estrictamente `observed_no_issue_reported` con build de Windows, impacto conocido y aviso legal.
+- **Documentación y capturas actualizadas** (`README.md`, `README.en.md`, `assets/screenshots/*.png` con redacción opaca de privacidad).
+
+### Cambiado
+- **Escudo `[SYSTEM]` transparente con confirmación explícita**: sustituidos los bloqueos rígidos manuales en servicios/tareas/rutas protegidas por aviso crítico específico + escribir `CONFIRMAR`/`CONFIRM` + backup previo + evento `critical_override_accepted` en `audit_trail.jsonl`. `Guardián`, `Siempre detener` y `Deshabilitar para siempre` siguen omitiendo `[SYSTEM]` automáticamente.
+- **Reporte explícito de errores `[ERROR]`**: todos los comandos de servicios, tareas, procesos y políticas comprueban `$LASTEXITCODE`, re-leen el estado real y muestran el motivo exacto (p. ej. *Acceso denegado*).
+
+### Corregido
+- Parches blancos persistentes al mover el ratón en `Rendimiento` (importación faltante de `ELEVATED` en `performance_panel.py` + cierre de tooltip en clic/rueda/`FocusOut`).
+- Sincronización de arranque de `ProcessTrace` y método `flush()` (`EVENT_TRACE_CONTROL_FLUSH`) en `app/net_etw.py` para corregir la prueba ETW en CI.
+- `SyntaxWarning` de docstring `r"""` en `app/disk_etw.py` bajo Python 3.14.
+
+### Tests
+- Suite ampliada a **53 pruebas** (`test_disk_etw.py`, `test_disk_acl_guard.py`, `test_notifications_and_verification.py`, `test_persistent_and_disabled_forever.py`, `test_single_instance.py`), verificadas en Python 3.11.9 y Python 3.14.10.
+
+---
+
 ## [2.3.0] — 2026-12-28
 
 ### Añadido

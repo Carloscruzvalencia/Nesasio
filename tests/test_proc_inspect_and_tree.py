@@ -124,6 +124,20 @@ class TestProcInspectAndTree(unittest.TestCase):
             self.assertIn(prot, shield_rules.CRITICAL_PROCESS_NAMES)
             self.assertTrue(performance_panel._is_protected_name(prot))
 
+    def test_08_net_idle_tracker_and_badge(self):
+        tracker = {}
+        self.assertEqual(performance_panel.update_net_idle_tracker(tracker, "foo", False, 100.0), 0.0)
+        # 1 hora: aún sin icono ⏱
+        self.assertEqual(performance_panel.format_net_idle(3600.0), "1h")
+        # 5 días: muestra icono ⏱ 5d
+        five_days = 5 * 86400.0
+        self.assertEqual(performance_panel.update_net_idle_tracker(tracker, "foo", False, 100.0 + five_days), five_days)
+        self.assertEqual(performance_panel.format_net_idle(five_days), "⏱ 5d")
+        self.assertEqual(performance_panel.format_net_idle(five_days, blocked=True), "-")
+        self.assertEqual(performance_panel.format_net_idle(five_days, protected=True), "-")
+        self.assertEqual(performance_panel.update_net_idle_tracker(tracker, "foo", True, 200.0 + five_days), 0.0)
+        self.assertEqual(performance_panel.format_net_idle(0.0), "-")
+
 
 if __name__ == "__main__":
     unittest.main()

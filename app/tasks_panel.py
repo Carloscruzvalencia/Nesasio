@@ -25,8 +25,8 @@ from panels import (
     make_btn,
 )
 from safety_guard import confirm_typed_action, prepare_backup_dir, record_audit_event
-from tasks_engine import query_all_tasks_detailed
-from win_api import run_ps_elevated
+from tasks_engine import query_all_tasks_detailed, verify_task_disabled_status
+from win_api import get_all_processes, run_ps_elevated
 
 _LOG = logging.getLogger("nesasio")
 
@@ -149,8 +149,14 @@ def _open_task_inspector(root, task):
     threading.Thread(target=_bg, daemon=True).start()
 
 
-def build_tasks_tab(parent, root, base_dir, status_bar, append_log):
+def build_tasks_tab(parent, root, base_dir, status_bar, append_log, hooks=None):
     """Construye la pestaña dedicada 'Tareas' estilo Programador de Tareas forense."""
+    hooks = hooks or {}
+    get_persistent = hooks.get("get_persistent", lambda: {})
+    get_disabled_forever = hooks.get("get_disabled_forever", lambda: set())
+    on_toggle_persistent = hooks.get("on_toggle_persistent")
+    on_toggle_disabled_forever = hooks.get("on_toggle_disabled_forever")
+    on_notify = hooks.get("on_notify")
     state = {
         "tasks": [],
         "row_map": {},
@@ -181,6 +187,8 @@ def build_tasks_tab(parent, root, base_dir, status_bar, append_log):
         tr("Deshabilitadas", "Disabled"),
         tr("Privilegio Highest", "Highest privilege"),
         tr("Blindadas [SYSTEM]", "Shielded [SYSTEM]"),
+        tr("Persistentes de Windows", "Windows Persistent"),
+        tr("Deshabilitar para siempre", "Disabled Forever"),
     ]
     filter_var = tk.StringVar(value=filter_choices[0])
     cb_flt = ttk.Combobox(tb, textvariable=filter_var, state="readonly", width=22, style="Dark.TCombobox", values=filter_choices)
@@ -220,6 +228,8 @@ def build_tasks_tab(parent, root, base_dir, status_bar, append_log):
     for tag, bg, fg in [
         ("anomaly", "#3B1016", "#FCA5A5"),
         ("shielded", "#221215", "#F87171"),
+        ("persistent", "#2B1A2E", "#E9D5FF"),
+        ("disabled_forever", "#1D2330", "#93C5FD"),
         ("running", "#132620", OK),
         ("unsigned", "#292111", WARN),
         ("disabled", BG, DIM),
@@ -254,13 +264,22 @@ def build_tasks_tab(parent, root, base_dir, status_bar, append_log):
             return t.get("run_level") == "Highest"
         if flt == filter_choices[8]:  # shielded
             return bool(t.get("shielded"))
+        if flt == filter_choices[9]:  # persistent
+            return f"task:{t['full_path']}" in get_persistent()
+        if flt == filter_choices[10]:  # disabled forever
+            return f"task:{t['full_path']}" in get_disabled_forever()
         return True
 
     def _tag_for(t, idx):
+        tk_key = f"task:{t['full_path']}"
         if t.get("anomaly") or "⚠" in t["state"]:
             return "anomaly"
         if t.get("shielded"):
             return "shielded"
+        if tk_key in get_persistent():
+            return "persistent"
+        if tk_key in get_disabled_forever() and t["state"] != "En ejecución":
+            return "disabled_forever"
         if t["state"] == "En ejecución":
             return "running"
         if t["signature"] not in ("Firmada (OK)", "N/A", "N/A (COM)"):
@@ -292,11 +311,19 @@ def build_tasks_tab(parent, root, base_dir, status_bar, append_log):
         state["row_map"].clear()
         for idx, t in enumerate(visible):
             iid = t["full_path"]
+            tk_key = f"task:{iid}"
             state["row_map"][iid] = t
+            prefix = ""
+            if t.get("shielded"):
+                prefix += "🛡 "
+            if tk_key in get_persistent():
+                prefix += "📌 "
+            if tk_key in get_disabled_forever():
+                prefix += "🔒 "
             tv.insert(
                 "", "end", iid=iid,
                 values=(
-                    ("🛡 " if t.get("shielded") else "") + t["name"],
+                    prefix + t["name"],
                     t["folder"], t["state"], t["who"], t["created"],
                     t["triggers_text"], t["next_run"], t["last_run"],
                     t["last_result"], t["signature"], t["action_text"],
@@ -372,28 +399,51 @@ def build_tasks_tab(parent, root, base_dir, status_bar, append_log):
         if not t:
             return
         if t.get("shielded") and verb in ("disable", "delete"):
-            messagebox.showwarning(
-                tr("Tarea blindada [SYSTEM]", "Shielded [SYSTEM] task"),
+            bkp_dir = _save_task_xml_backup(base_dir, t)
+            if not confirm_typed_action(
+                root,
+                tr(f"AVISO CRÍTICO [SYSTEM] — {t['name']}", f"CRITICAL WARNING [SYSTEM] — {t['name']}"),
+                tr(f"'{t['full_path']}' está marcada como tarea vital de Windows.", f"'{t['full_path']}' is marked as a critical Windows task."),
                 tr(
-                    f"'{t['full_path']}' es una tarea crítica de seguridad/recuperación de Windows.\nSe muestra para auditoría total, pero Nesasio bloquea deshabilitarla o eliminarla.",
-                    f"'{t['full_path']}' is a critical Windows security/recovery task.\nIt remains visible for auditing, but disabling or deleting it is blocked.",
+                    "Esta tarea es vital para la seguridad, recuperación o estabilidad del sistema. "
+                    "Si la bloqueas o eliminas puede fallar o romper Windows, perder acceso o inhabilitar el dispositivo.",
+                    "This task is vital for Windows security, recovery, or stability. "
+                    "Disabling or deleting it may break Windows, cause loss of access, or disable your device.",
                 ),
-            )
-            record_audit_event("shield_blocked", target=t["full_path"], detail=f"task_{verb}", outcome="blocked")
-            return
+                backup_note=(tr(f"Backup XML guardado en: {bkp_dir}", f"XML backup saved at: {bkp_dir}") if bkp_dir else ""),
+            ):
+                record_audit_event("shield_cancelled", target=t["full_path"], detail=f"task_{verb}", outcome="cancelled")
+                return
+            record_audit_event("critical_override_accepted", target=t["full_path"], detail=f"task_{verb}", outcome="override")
         if t.get("anomaly") and "XML huérfano" in t["anomaly"]:
             messagebox.showinfo(tr("Solo lectura", "Read-only"), tr("Usa el Inspector o RECOVERY.md para revisar tareas anómalas.", "Use the Inspector or RECOVERY.md to review anomalous tasks."))
             return
 
         tp, tn = _ps_quote(t["task_path"]), _ps_quote(t["name"])
         if verb == "run":
-            ps = f"Start-ScheduledTask -TaskPath {tp} -TaskName {tn}; Write-Output '[OK] Tarea iniciada'"
+            ps = (
+                f"try {{ Start-ScheduledTask -TaskPath {tp} -TaskName {tn} -ErrorAction Stop; Write-Output '[OK] Tarea iniciada' }} "
+                f"catch {{ Write-Output \"[ERROR] {t['name']}: $($_.Exception.Message)\" }}"
+            )
             label = tr(f"Ejecutar {t['name']}", f"Run {t['name']}")
         elif verb == "enable":
-            ps = f"Enable-ScheduledTask -TaskPath {tp} -TaskName {tn} | Out-Null; Write-Output '[OK] Tarea habilitada'"
+            ps = (
+                f"try {{ Enable-ScheduledTask -TaskPath {tp} -TaskName {tn} -ErrorAction Stop | Out-Null; Write-Output '[OK] Tarea habilitada' }} "
+                f"catch {{ Write-Output \"[ERROR] {t['name']}: $($_.Exception.Message)\" }}"
+            )
             label = tr(f"Habilitar {t['name']}", f"Enable {t['name']}")
         elif verb == "disable":
-            ps = f"Disable-ScheduledTask -TaskPath {tp} -TaskName {tn} | Out-Null; Write-Output '[OK] Tarea deshabilitada'"
+            ps = (
+                f"try {{ Disable-ScheduledTask -TaskPath {tp} -TaskName {tn} -ErrorAction Stop | Out-Null; "
+                f"$__st = (Get-ScheduledTask -TaskPath {tp} -TaskName {tn} -ErrorAction Stop).State; "
+                f"$__xml = (& schtasks.exe /Query /TN {_ps_quote(t['full_path'])} /XML 2>$null | Out-String); "
+                "if ($__st -ne 'Disabled') { "
+                f"Write-Output \"[ERROR] {t['name']}: Windows mantuvo el estado '$__st' (no permitió deshabilitarla)\" "
+                "} elseif ($__xml -match '<Enabled>\\s*true\\s*</Enabled>') { "
+                f"Write-Output \"[ERROR] {t['name']}: API dice Disabled pero XML sigue con <Enabled>true</Enabled>\" "
+                "} else { Write-Output '[OK] Tarea deshabilitada y verificada (API + XML)' } "
+                f"}} catch {{ Write-Output \"[ERROR] {t['name']}: $($_.Exception.Message)\" }}"
+            )
             label = tr(f"Deshabilitar {t['name']}", f"Disable {t['name']}")
         else:
             bkp_dir = _save_task_xml_backup(base_dir, t)
@@ -408,17 +458,67 @@ def build_tasks_tab(parent, root, base_dir, status_bar, append_log):
                 backup_note=(tr(f"Backup XML guardado en: {bkp_dir}", f"XML backup saved at: {bkp_dir}") if bkp_dir else ""),
             ):
                 return
-            ps = f"Unregister-ScheduledTask -TaskPath {tp} -TaskName {tn} -Confirm:$false; Write-Output '[OK] Tarea eliminada'"
+            ps = (
+                f"try {{ Unregister-ScheduledTask -TaskPath {tp} -TaskName {tn} -Confirm:$false -ErrorAction Stop; Write-Output '[OK] Tarea eliminada' }} "
+                f"catch {{ Write-Output \"[ERROR] {t['name']}: $($_.Exception.Message)\" }}"
+            )
             label = tr(f"Eliminar {t['name']}", f"Delete {t['name']}")
 
         status_bar.start(label)
 
         def _done(ok, log_txt):
+            err_lines = [ln.strip() for ln in (log_txt or "").splitlines() if "[ERROR]" in ln]
+            real_ok = bool(ok) and not err_lines
             append_log(label, log_txt)
-            record_audit_event("task_action", target=t["full_path"], detail=f"verb={verb}", outcome="ok" if ok else "error")
-            root.after(0, lambda: (status_bar.finish(ok, label + (" · OK" if ok else " · Error")), scan_tasks()))
+            record_audit_event("task_action", target=t["full_path"], detail=f"verb={verb} errs={len(err_lines)}", outcome="ok" if real_ok else "error")
+
+            def _ui():
+                if not real_ok:
+                    reason = "\n".join(err_lines[:4]) if err_lines else (log_txt or tr("Permisos insuficientes o error desconocido.", "Insufficient permissions or unknown error.")).strip()[:400]
+                    if on_notify:
+                        on_notify("error", t["full_path"], reason[:220])
+                    messagebox.showwarning(
+                        tr(f"No se pudo completar — {t['name']}", f"Action failed — {t['name']}"),
+                        tr(
+                            f"No se pudo {verb} la tarea:\n{t['full_path']}\n\nMotivo:\n{reason}",
+                            f"Could not {verb} task:\n{t['full_path']}\n\nReason:\n{reason}",
+                        ),
+                    )
+                status_bar.finish(real_ok, label + (" · OK" if real_ok else " · Error / Sin permisos"))
+                scan_tasks()
+
+            root.after(0, _ui)
 
         run_ps_elevated(ps, visible=False, cwd=base_dir, on_done=_done)
+
+    def _verify_selected():
+        t = _selected_task()
+        if not t:
+            return
+        status_bar.start(tr(f"Verificando {t['name']}…", f"Verifying {t['name']}…"))
+
+        def _bg():
+            xml = _query_task_xml(t["full_path"])
+            running_exes = set(get_all_processes().keys())
+            verdict, checks, is_ok = verify_task_disabled_status(t, xml_text=xml, running_exes=running_exes)
+
+            def _ui():
+                status_bar.finish(is_ok, f"{t['name']} · {verdict}")
+                if not is_ok and on_notify and t.get("state") == "Deshabilitada":
+                    on_notify("reenabled", t["full_path"], verdict)
+                body = (
+                    f"{t['full_path']}\n\n"
+                    + tr("Resultado: ", "Verdict: ") + f"{verdict}\n\n"
+                    + "\n".join(checks)
+                )
+                if is_ok:
+                    messagebox.showinfo(tr("Verificación de tarea", "Task Verification"), body)
+                else:
+                    messagebox.showwarning(tr("Verificación de tarea", "Task Verification"), body)
+
+            root.after(0, _ui)
+
+        threading.Thread(target=_bg, daemon=True).start()
 
     make_btn(tb, tr("Actualizar", "Refresh"), scan_tasks, "primary", 10, 3, 9).pack(side="right")
 
@@ -426,6 +526,7 @@ def build_tasks_tab(parent, root, base_dir, status_bar, append_log):
     bar = tk.Frame(parent, bg=SURFACE, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=8)
     bar.pack(fill="x", padx=12, pady=(8, 8))
     make_btn(bar, tr("Inspeccionar / XML", "Inspect / XML"), _inspect, "neutral", 10, 4, 9).pack(side="left", padx=(0, 6))
+    make_btn(bar, tr("Verificar", "Verify"), _verify_selected, "neutral", 10, 4, 9).pack(side="left", padx=(0, 6))
     make_btn(bar, tr("Abrir ubicación", "Open location"), _open_loc, "neutral", 10, 4, 9).pack(side="left", padx=(0, 6))
     make_btn(bar, tr("Eliminar", "Delete"), lambda: _task_action("delete"), "danger", 10, 4, 9).pack(side="right", padx=(6, 0))
     make_btn(bar, tr("Deshabilitar", "Disable"), lambda: _task_action("disable"), "primary", 10, 4, 9).pack(side="right", padx=(6, 0))
@@ -440,11 +541,28 @@ def build_tasks_tab(parent, root, base_dir, status_bar, append_log):
         tv.selection_set(rid)
         m = tk.Menu(root, tearoff=0, bg=SURFACE, fg=TEXT, activebackground=ACCENT, activeforeground="#FFFFFF")
         m.add_command(label=tr("Inspeccionar / Ver XML…", "Inspect / View XML…"), command=_inspect)
+        m.add_command(label=tr("Verificar desactivación…", "Verify disabled state…"), command=_verify_selected)
         m.add_command(label=tr("Abrir ubicación", "Open location"), command=_open_loc)
         m.add_separator()
         m.add_command(label=tr("Ejecutar ahora", "Run now"), command=lambda: _task_action("run"))
         m.add_command(label=tr("Habilitar", "Enable"), command=lambda: _task_action("enable"))
         m.add_command(label=tr("Deshabilitar", "Disable"), command=lambda: _task_action("disable"))
+        cur_t = state["row_map"].get(rid)
+        if cur_t and (on_toggle_disabled_forever or on_toggle_persistent):
+            tk_key = f"task:{cur_t['full_path']}"
+            m.add_separator()
+            if on_toggle_disabled_forever and not cur_t.get("shielded"):
+                is_df = tk_key in get_disabled_forever()
+                m.add_command(
+                    label=tr("Desactivar 'Deshabilitar para siempre'", "Disable 'Disabled Forever'") if is_df else tr("Deshabilitar para siempre (Auto-Rebloqueo)", "Disable Forever (Auto-Reblock)"),
+                    command=lambda ct=cur_t: (on_toggle_disabled_forever(ct), _render()),
+                )
+            if on_toggle_persistent:
+                is_pw = tk_key in get_persistent()
+                m.add_command(
+                    label=tr("Quitar 'Persistente de Windows'", "Unmark 'Windows Persistent'") if is_pw else tr("Marcar como Persistente de Windows…", "Mark as Windows Persistent…"),
+                    command=lambda ct=cur_t: (on_toggle_persistent(ct), _render()),
+                )
         m.add_separator()
         m.add_command(label=tr("Eliminar…", "Delete…"), command=lambda: _task_action("delete"))
         try:

@@ -1,0 +1,127 @@
+{
+  "schema": "nesasio-community-observations-v1",
+  "generated_at": "2027-01-02",
+  "label": "observed_no_issue_reported",
+  "windows_build": "Windows 11 (10.0.26300, AMD64)",
+  "disclaimer": {
+    "es": "Observación comunitaria informativa basada en un entorno concreto. NO es una garantía ni una afirmación de ausencia de riesgo. Comprueba el impacto descrito antes de deshabilitar o bloquear cualquier elemento y mantén siempre un Punto de restauración y copia de seguridad.",
+    "en": "Informational community observation recorded in a specific environment. NOT a guarantee or risk-free claim. Review the stated impact before disabling or blocking any item and keep a System Restore Point and full backup."
+  },
+  "policy": "prefer_disable_or_firewall_block_never_label_safe_to_delete",
+  "firewall_rules": [
+    {
+      "name": "CrossDeviceResume.exe",
+      "action": "block_outbound",
+      "label": "observed_no_issue_reported",
+      "known_impact_es": "Impide que CrossDeviceResume reanude actividades entre móvil y PC.",
+      "known_impact_en": "Prevents CrossDeviceResume from resuming activities between phone and PC."
+    },
+    {
+      "name": "opera_crashreporter.exe",
+      "action": "block_outbound_inbound",
+      "label": "observed_no_issue_reported",
+      "known_impact_es": "Impide el envío de reportes de fallos de Opera GX.",
+      "known_impact_en": "Prevents Opera GX from sending crash reports."
+    },
+    {
+      "name": "WidgetService.exe",
+      "action": "block_outbound_inbound",
+      "label": "observed_no_issue_reported",
+      "known_impact_es": "Impide la conexión de Widgets de Windows.",
+      "known_impact_en": "Prevents Windows Widgets from connecting to the internet."
+    }
+  ],
+  "ifeo_blocks": [
+    {
+      "name": "CrossDeviceResume.exe",
+      "action": "ifeo_debugger_systray",
+      "label": "observed_no_issue_reported",
+      "known_impact_es": "Desactiva la reanudación de sesiones entre móvil y PC.",
+      "known_impact_en": "Disables cross-device session resume."
+    },
+    {
+      "name": "CopilotUpdate.exe",
+      "action": "ifeo_debugger_systray",
+      "label": "observed_no_issue_reported",
+      "known_impact_es": "Detiene actualizaciones automáticas de Copilot.",
+      "known_impact_en": "Stops automatic Copilot updates."
+    },
+    {
+      "name": "MicrosoftEdgeUpdate.exe",
+      "action": "ifeo_debugger_systray",
+      "label": "observed_no_issue_reported",
+      "known_impact_es": "Detiene actualizaciones automáticas de Microsoft Edge (mantener actualizado manualmente por seguridad).",
+      "known_impact_en": "Stops automatic Microsoft Edge updates (update manually for security)."
+    },
+    {
+      "name": "WidgetBoard.exe",
+      "action": "ifeo_debugger_systray",
+      "label": "observed_no_issue_reported",
+      "known_impact_es": "Desactiva el panel de Widgets de Windows.",
+      "known_impact_en": "Disables the Windows Widgets board."
+    },
+    {
+      "name": "Widgets.exe",
+      "action": "ifeo_debugger_systray",
+      "label": "observed_no_issue_reported",
+      "known_impact_es": "Desactiva la aplicación de Widgets de Windows.",
+      "known_impact_en": "Disables the Windows Widgets app."
+    },
+    {
+      "name": "WidgetService.exe",
+      "action": "ifeo_debugger_systray",
+      "label": "observed_no_issue_reported",
+      "known_impact_es": "Desactiva el servicio en segundo plano de Widgets.",
+      "known_impact_en": "Disables the Widgets background service."
+    },
+    {
+      "name": "SoftLandingTask.exe",
+      "action": "ifeo_debugger_systray",
+      "label": "observed_no_issue_reported",
+      "known_impact_es": "Desactiva sugerencias y avisos promocionales post-actualización.",
+      "known_impact_en": "Disables post-update tips and promotional prompts."
+    }
+  ],
+  "services_disabled": [
+    { "name": "DiagTrack", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva telemetría y experiencias del usuario conectado." },
+    { "name": "diagsvc", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva el servicio de ejecución de diagnósticos." },
+    { "name": "DPS", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva el solucionador automático de problemas de Windows." },
+    { "name": "WdiServiceHost", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva el host de diagnóstico de servicios." },
+    { "name": "WdiSystemHost", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva el host de diagnóstico del sistema." },
+    { "name": "WerSvc", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva el informe de errores de Windows (WER)." },
+    { "name": "wercplsupport", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva el historial de informes de problemas en el Panel de control." },
+    { "name": "TroubleshootingSvc", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva recomendaciones automáticas de solución de problemas." },
+    { "name": "ADPSvc", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva la plataforma de datos agregados (telemetría)." },
+    { "name": "DmEnrollmentSvc", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva inscripción MDM empresarial (no afecta a PCs personales)." },
+    { "name": "InventorySvc", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva el inventario de compatibilidad y aplicaciones." },
+    { "name": "PcaSvc", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva el Asistente para compatibilidad de programas." },
+    { "name": "wisvc", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva Windows Insider (no usar si participas en Insider)." },
+    { "name": "MapsBroker", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva la descarga de mapas sin conexión." },
+    { "name": "shpamsvc", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva la administración de cuentas de PC compartido." },
+    { "name": "wcncsvc", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva Windows Connect Now (WPS)." },
+    { "name": "WMPNetworkSvc", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva compartir biblioteca multimedia de Windows Media Player." },
+    { "name": "fhsvc", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva el Historial de archivos (File History)." },
+    { "name": "SDRSVC", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva las copias de seguridad clásicas de Windows 7." },
+    { "name": "RemoteRegistry", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Impide edición remota del Registro (recomendado en equipos domésticos)." },
+    { "name": "BcastDVRUserService_*", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva grabación en segundo plano de Game DVR / Barra de juegos." },
+    { "name": "MessagingService_*", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva sincronización de SMS/mensajería móvil." },
+    { "name": "OneSyncSvc_*", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva sincronización de Correo, Calendario y Contactos." }
+  ],
+  "scheduled_tasks_disabled": [
+    { "path": "\\Microsoft\\Windows\\Application Experience\\MareBackup", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva telemetría de compatibilidad MareBackup." },
+    { "path": "\\Microsoft\\Windows\\Application Experience\\Microsoft Compatibility Appraiser Exp", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva telemetría de compatibilidad de aplicaciones." },
+    { "path": "\\Microsoft\\Windows\\Application Experience\\PcaPatchDbTask", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva actualización de base de datos de compatibilidad PCA." },
+    { "path": "\\Microsoft\\Windows\\Application Experience\\SdbinstMergeDbTask", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva fusión de shims de compatibilidad." },
+    { "path": "\\Microsoft\\Windows\\Application Experience\\StartupAppTask", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva escaneo de apps de inicio para telemetría." },
+    { "path": "\\Microsoft\\Windows\\Autochk\\Proxy", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva envío de telemetría de autocheck." },
+    { "path": "\\Microsoft\\Windows\\Customer Experience Improvement Program\\Consolidator", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva envío periódico del programa CEIP." },
+    { "path": "\\Microsoft\\Windows\\Customer Experience Improvement Program\\UsbCeip", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva telemetría de uso USB (CEIP)." },
+    { "path": "\\Microsoft\\Windows\\Feedback\\Siuf\\DmClient", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva solicitudes de comentarios de Windows." },
+    { "path": "\\Microsoft\\Windows\\Feedback\\Siuf\\DmClientOnScenarioDownload", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva descarga de encuestas de comentarios." },
+    { "path": "\\Microsoft\\Windows\\Flighting\\FeatureConfig\\BootstrapUsageDataReporting", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva telemetría de características Flighting." },
+    { "path": "\\Microsoft\\Windows\\Maps\\MapsToastTask", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva notificaciones de Mapas de Windows." },
+    { "path": "\\Microsoft\\Windows\\Maps\\MapsUpdateTask", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva actualización automática de mapas sin conexión." },
+    { "path": "\\Microsoft\\Windows\\Sustainability\\PowerGridForecastTask", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva previsión energética de sostenibilidad." },
+    { "path": "\\Microsoft\\Windows\\Sustainability\\SustainabilityTelemetry", "action": "disable", "label": "observed_no_issue_reported", "known_impact_es": "Desactiva telemetría de sostenibilidad de Windows." }
+  ]
+}
