@@ -5,6 +5,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from disk_etw import EtwDiskMonitor, format_drives_summary
 from i18n import tr
 from net_etw import EtwNetworkMonitor, NetUsageStore
 from panels import (
@@ -12,6 +13,7 @@ from panels import (
     BG,
     BORDER,
     DIM,
+    ELEVATED,
     MUTED,
     SURFACE,
     TEXT,
@@ -69,7 +71,9 @@ _COL_DEFS = [
     ("rx", ("Red Rec.", "Net Recv"), 72, "e", False),
     ("net_day", ("Red Hoy", "Net Today"), 74, "e", False),
     ("net_mon", ("Red Mes", "Net Month"), 76, "e", False),
+    ("net_idle", ("Sin red", "No Net"), 74, "center", False),
     ("disk", ("Disco E/S", "Disk I/O"), 74, "e", False),
+    ("disk_drv", ("Esc. disco", "Write Disk"), 76, "center", False),
     ("cnt", ("Inst.", "Cnt"), 40, "center", False),
     ("pid", ("PID", "PID"), 54, "center", False),
     ("handles", ("Handles", "Handles"), 62, "center", False),
@@ -136,10 +140,46 @@ def _row_tag(r, idx):
     return base_tag
 
 
+_NET_IDLE_SUGGEST_SEC = 5 * 86400  # 5 días sin enviar ni recibir datos
+
+
+def update_net_idle_tracker(tracker, proc_key, active_net_now, now_ts):
+    """Actualiza el tiempo continuo (epoch) sin envío ni recepción de datos para un proceso.
+
+    Devuelve segundos de inactividad de red desde la última vez que tuvo tráfico/conexión activa.
+    """
+    key = str(proc_key or "").lower()
+    if not key:
+        return 0.0
+    if active_net_now:
+        tracker[key] = float(now_ts)
+        return 0.0
+    first = float(tracker.setdefault(key, float(now_ts)))
+    return max(0.0, float(now_ts) - first)
+
+
+def format_net_idle(idle_sec, blocked=False, protected=False):
+    """Formatea la columna 'Sin red' con icono ⏱ a partir de 5 días sin tráfico."""
+    if blocked or protected or idle_sec < 60:
+        return "-"
+    days = int(idle_sec // 86400)
+    if idle_sec >= _NET_IDLE_SUGGEST_SEC:
+        return f"⏱ {days}d"
+    if days >= 1:
+        return f"{days}d"
+    mins = int(idle_sec // 60)
+    if mins >= 60:
+        return f"{mins // 60}h"
+    return f"{mins}m"
+
+
 def _row_vals(r):
     return (
         format_bytes(r["tx"]), format_bytes(r["rx"]),
-        format_bytes(r["net_day"]), format_bytes(r["net_mon"]), format_bytes(r["disk"]),
+        format_bytes(r["net_day"]), format_bytes(r["net_mon"]),
+        r.get("net_idle_lbl", "-"),
+        format_bytes(r["disk"]),
+        r.get("disk_drv", "-"),
         r["cnt"], r["pid"] if r["pid"] >= 0 else "-", f"{r['handles']:,}",
         format_cpu_pct(r["cpu"]), f"{r['gpu']:.1f}%",
         f"{r['priv_mb']:.1f}", f"{r['ws_mb']:.1f}",
@@ -338,7 +378,8 @@ def _queue_icon_extract(exe_path, state):
 
 def _make_special_row(iid, name, cpu_val, desc, company, exe_lbl="(Sistema / Kernel)"):
     return {
-        "iid": iid, "proc": name, "tx": 0, "rx": 0, "net_day": 0, "net_mon": 0, "disk": 0,
+        "iid": iid, "proc": name, "tx": 0, "rx": 0, "net_day": 0, "net_mon": 0,
+        "net_idle": 0.0, "net_idle_lbl": "-", "disk": 0, "disk_drv": "-", "disk_drv_detail": "",
         "cnt": 1, "pid": -1 if iid == "interrupts" else 0, "ppid": 4 if iid == "interrupts" else 0,
         "handles": 0, "threads": 0, "cpu": cpu_val, "gpu": 0.0, "priv_mb": 0.0, "ws_mb": 0.0,
         "desc": desc, "company": company, "remote": "-", "state": "Kernel",
@@ -347,8 +388,10 @@ def _make_special_row(iid, name, cpu_val, desc, company, exe_lbl="(Sistema / Ker
     }
 
 
-def _build_display_rows(procs, pid_meta, pid_net, metrics, tcp_map, svcs_by_pid, state, cfg, net_store):
+def _build_display_rows(procs, pid_meta, pid_net, pid_disk_drives, metrics, tcp_map, svcs_by_pid, state, cfg, net_store):
     gpu_map = state["gpu_by_pid"]
+    now_wall = time.time()
+    idle_tracker = state["net_idle_since"]
     grouped_rows = []
     for pname, pids in procs.items():
         h_cnt = metrics["handles"].get(pname, 0)
@@ -367,11 +410,24 @@ def _build_display_rows(procs, pid_meta, pid_net, metrics, tcp_map, svcs_by_pid,
         ptype_lbl = _PTYPE_META.get(ptype, ("Usuario", "t_user"))[0]
         st_show = _resolve_proc_state(fw_o, fw_i, net_st, rmeta, main_pid, is_suspended=is_susp)
         d_day, d_mon = net_store.get_totals(pname)
+        tx_v = metrics["tx"].get(pname, 0)
+        rx_v = metrics["rx"].get(pname, 0)
+        has_net_act = (tx_v > 0 or rx_v > 0 or net_st == "ESTABLISHED")
+        idle_sec = update_net_idle_tracker(idle_tracker, pl, has_net_act, now_wall)
+        idle_lbl = format_net_idle(idle_sec, blocked=(fw_o or fw_i), protected=is_prot)
+        merged_drives = {}
+        for pid in pids:
+            for drv, bts in pid_disk_drives.get(pid, {}).items():
+                merged_drives[drv] = merged_drives.get(drv, 0) + bts
+        drv_lbl, drv_det = format_drives_summary(merged_drives)
         desc, company = get_file_version_info(exe_path, pname=pname)
         grouped_rows.append({
             "iid": pname, "proc": pname,
-            "tx": metrics["tx"].get(pname, 0), "rx": metrics["rx"].get(pname, 0),
-            "net_day": d_day, "net_mon": d_mon, "disk": metrics["disk"].get(pname, 0),
+            "tx": tx_v, "rx": rx_v,
+            "net_day": d_day, "net_mon": d_mon,
+            "net_idle": idle_sec, "net_idle_lbl": idle_lbl,
+            "disk": metrics["disk"].get(pname, 0),
+            "disk_drv": drv_lbl, "disk_drv_detail": drv_det,
             "cnt": len(pids), "pid": main_pid, "ppid": pid_meta.get(main_pid, {}).get("ppid", 0),
             "threads": sum(pid_meta.get(p, {}).get("threads", 0) for p in pids),
             "handles": h_cnt, "cpu": cpu_v, "gpu": gpu_v,
@@ -414,10 +470,15 @@ def _build_display_rows(procs, pid_meta, pid_net, metrics, tcp_map, svcs_by_pid,
         gpu_v = round(min(100.0, gpu_map.get(pid, 0.0)), 1)
         desc, company = get_file_version_info(exe_path, pname=base)
         st_show = _resolve_proc_state(fw_o, fw_i, net_st, rmeta, pid, is_suspended=is_susp)
+        t_idle = float(idle_tracker.get(base.lower(), now_wall))
+        p_idle_sec = 0.0 if (net_b[0] > 0 or net_b[1] > 0 or net_st == "ESTABLISHED") else max(0.0, now_wall - t_idle)
+        p_drv_lbl, p_drv_det = format_drives_summary(pid_disk_drives.get(pid, {}))
         pid_rows[pid] = {
             "iid": f"pid:{pid}", "proc": disp, "base_name": base,
             "tx": net_b[0], "rx": net_b[1], "net_day": d_day, "net_mon": d_mon,
+            "net_idle": p_idle_sec, "net_idle_lbl": format_net_idle(p_idle_sec, blocked=(fw_o or fw_i), protected=is_prot),
             "disk": max(0, (meta["rd_bytes"] + meta["wr_bytes"]) - (net_b[0] + net_b[1])),
+            "disk_drv": p_drv_lbl, "disk_drv_detail": p_drv_det,
             "cnt": 1, "pid": pid, "ppid": meta.get("ppid", 0),
             "threads": meta.get("threads", 0), "handles": meta["handles"],
             "cpu": cpu_v, "gpu": gpu_v,
@@ -477,7 +538,7 @@ def _update_tray_stats(tray, state, net_store, metrics, now):
 def _row_matches_tokens(r, toks):
     if not toks:
         return True
-    hay = f"{r['proc']} {r['pid']} {r['desc']} {r['company']} {r['remote']} {r['state']} {r['exe']}".lower().replace("_", " ").replace("-", " ")
+    hay = f"{r['proc']} {r['pid']} {r.get('disk_drv', '')} {r['desc']} {r['company']} {r['remote']} {r['state']} {r['exe']}".lower().replace("_", " ").replace("-", " ")
     return all(t in hay for t in toks)
 
 
@@ -603,7 +664,7 @@ def _build_perf_tree(parent, on_sort):
     wrap = tk.Frame(parent, bg=BG, highlightbackground=BORDER, highlightthickness=1)
     wrap.pack(fill="both", expand=True, padx=12, pady=(0, 8))
     cols = tuple(c[0] for c in _COL_DEFS)
-    tv = ttk.Treeview(wrap, columns=cols, show="tree headings", style="Dark.Treeview")
+    tv = ttk.Treeview(wrap, columns=cols, show="tree headings", style="Dark.Treeview", selectmode="extended")
     tv.heading("#0", text=tr("Proceso", "Process"), command=lambda: on_sort("proc"))
     tv.column("#0", width=220, anchor="w", minwidth=140, stretch=True)
     for cid, h, w, anc, st in _COL_DEFS:
@@ -705,7 +766,62 @@ def _build_perf_toolbar(bar, state, tv, cfg, base_dir, root, status_bar, cpu_cou
     tk.Frame(bar, bg=BORDER, width=1).pack(side="left", fill="y", padx=4, pady=2)
     tk.Label(bar, text=tr("Buscar", "Search"), bg=SURFACE, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(4, 4))
     tk.Entry(bar, textvariable=search_var, bg=BG, fg=TEXT, insertbackground=TEXT, relief="flat", width=16, font=("Segoe UI", 9), highlightbackground=BORDER, highlightthickness=1).pack(side="left", ipady=3)
+    def block_selected_net():
+        sel = tv.selection()
+        rows = [state["row_map"][iid] for iid in sel if iid in state["row_map"]]
+        if not rows:
+            messagebox.showinfo(tr("Sin selección", "No selection"), tr("Selecciona uno o varios procesos de la lista.", "Select one or more processes from the list."))
+            return
+        targets, skipped = [], []
+        seen = set()
+        for r in rows:
+            pname = r.get("base_name", r["proc"])
+            low = pname.split(" [", 1)[0].lower()
+            if low in seen:
+                continue
+            seen.add(low)
+            if _is_protected_name(low):
+                skipped.append(pname)
+                continue
+            targets.append((pname, r.get("exe", "")))
+        if not targets:
+            messagebox.showwarning(tr("Proceso protegido", "Protected process"), tr("No se puede bloquear red en procesos críticos del sistema.", "Cannot block network on critical system processes."))
+            return
+        cmds, ok_names = [], []
+        for pname, exe in targets:
+            ps_o, _, err_o = _build_fw_command(pname, exe, "out", True)
+            ps_i, _, err_i = _build_fw_command(pname, exe, "in", True)
+            if not err_o and not err_i:
+                cmds.extend((ps_o, ps_i))
+                ok_names.append(pname)
+        if not cmds:
+            messagebox.showwarning(tr("Ruta no disponible", "Path unavailable"), tr("No se pudo obtener la ruta ejecutable de los procesos seleccionados.", "Could not resolve executable paths for selected processes."))
+            return
+        preview = ", ".join(ok_names[:8]) + ("..." if len(ok_names) > 8 else "")
+        skip_note = tr(f"\n({len(skipped)} protegido(s) omitidos)", f"\n({len(skipped)} protected skipped)") if skipped else ""
+        if not messagebox.askyesno(
+            tr("Bloquear envío y recepción", "Block Outbound + Inbound"),
+            tr(f"¿Bloquear envío y recepción en Firewall para {len(ok_names)} proceso(s)?\n{preview}{skip_note}", f"Block outbound and inbound Firewall traffic for {len(ok_names)} process(es)?\n{preview}{skip_note}"),
+        ):
+            return
+        title = tr(f"Bloqueando red (Env+Rec) en {len(ok_names)} proceso(s)", f"Blocking net (Out+In) for {len(ok_names)} process(es)")
+        status_bar.start(title)
+
+        def _after(ok, _l):
+            state["fw_out"], state["fw_in"] = _query_fw_rules()
+            root.after(0, lambda: status_bar.finish(ok, tr(f"Red bloqueada (Env+Rec): {len(ok_names)} proceso(s)", f"Net blocked (Out+In): {len(ok_names)} process(es)") if ok else tr("Error al bloquear red", "Error blocking network")))
+
+        run_ps_elevated("\n".join(cmds), visible=False, cwd=base_dir, on_done=_after)
+
+    def open_disk_acl():
+        from disk_acl_guard import open_disk_acl_dialog
+        sel = tv.selection()
+        init_p = state["row_map"][sel[0]].get("exe", "") if (sel and sel[0] in state["row_map"]) else ""
+        open_disk_acl_dialog(root, base_dir, status_bar, initial_path=init_p)
+
     make_btn(bar, tr("Cerrar proceso", "End process"), kill_fn, "danger", 9, 4, 9).pack(side="right")
+    make_btn(bar, tr("Bloquear red (Env+Rec)", "Block Net (Out+In)"), block_selected_net, "neutral", 9, 4, 9).pack(side="right", padx=(0, 6))
+    make_btn(bar, tr("Bloq. disco (ACL)", "Disk Lock (ACL)"), open_disk_acl, "neutral", 9, 4, 9).pack(side="right", padx=(0, 6))
     if not etw_ok:
         tk.Label(bar, text=tr("Red TCP: Admin", "TCP Net: Admin"), bg="#241D12", fg=WARN, font=("Segoe UI", 8, "bold"), padx=6, pady=3).pack(side="right", padx=(0, 6))
 
@@ -802,6 +918,66 @@ def _bind_perf_context_menu(tv, root, state, base_dir, status_bar, kill_fn):
     tv.bind("<Button-3>", on_right_click)
     tv.bind("<Double-1>", inspect_selected)
 
+    tip_state = {"win": None, "iid": None}
+
+    def _hide_tip(_e=None):
+        if tip_state["win"] is not None:
+            try:
+                tip_state["win"].destroy()
+            except tk.TclError:
+                pass
+            tip_state["win"] = None
+            tip_state["iid"] = None
+
+    def _on_motion(ev):
+        rid = tv.identify_row(ev.y)
+        r = state["row_map"].get(rid) if rid else None
+        if not r:
+            _hide_tip()
+            return
+        idle_s = r.get("net_idle", 0.0)
+        show_idle = (not r.get("fw_blocked") and not r.get("is_prot") and idle_s >= _NET_IDLE_SUGGEST_SEC)
+        drv_det = r.get("disk_drv_detail", "")
+        if not show_idle and not drv_det:
+            _hide_tip()
+            return
+        if tip_state["iid"] == rid and tip_state["win"] is not None:
+            return
+        _hide_tip()
+        parts = []
+        if drv_det:
+            parts.append(tr(f"💾 Escritura por disco ({r['proc']}): {drv_det}", f"💾 Writes by drive ({r['proc']}): {drv_det}"))
+        if show_idle:
+            days = int(idle_s // 86400)
+            parts.append(tr(
+                f"⏱ {r['proc']}: sin datos enviados ni recibidos durante {days} día(s).\n"
+                "Sugerencia: valorar bloquear envío y recepción de datos en Firewall si no usas funciones online.\n"
+                "(Observación local — comprueba impacto; no es garantía.)",
+                f"⏱ {r['proc']}: no data sent or received for {days} day(s).\n"
+                "Tip: consider blocking outbound and inbound traffic in Firewall if unused.\n"
+                "(Local observation — verify impact; not a guarantee.)",
+            ))
+        msg = "\n\n".join(parts)
+        tw = tk.Toplevel(root)
+        tip_state["win"] = tw
+        tip_state["iid"] = rid
+        tw.wm_overrideredirect(True)
+        tw.configure(bg=ELEVATED)
+        tw.wm_geometry(f"+{ev.x_root + 14}+{ev.y_root + 14}")
+        try:
+            tk.Label(
+                tw, text=msg, bg=ELEVATED, fg=WARN if show_idle else TEXT, relief="solid", borderwidth=1,
+                highlightbackground=BORDER, font=("Segoe UI", 8), padx=8, pady=5, justify="left",
+            ).pack()
+        except tk.TclError:
+            _hide_tip()
+
+    tv.bind("<Motion>", _on_motion)
+    tv.bind("<Leave>", _hide_tip)
+    tv.bind("<ButtonPress>", _hide_tip)
+    tv.bind("<MouseWheel>", _hide_tip)
+    root.bind("<FocusOut>", _hide_tip, add="+")
+
 
 def _kill_selected_proc(tv, state, base_dir, root, status_bar):
     sel = tv.selection()
@@ -833,6 +1009,7 @@ def _run_engine_tick(ctx):
     procs = _expand_svchost_procs(raw_procs, svcs_by_pid)
     tcp_map = get_tcp_connections_by_pid()
     pid_net, etw_remotes = ctx["etw"].snapshot()
+    pid_disk_drives = ctx["disk_etw"].snapshot()
     for ep_pid, ep_val in etw_remotes.items():
         if ep_pid not in tcp_map or tcp_map[ep_pid][1] != "ESTABLISHED":
             tcp_map[ep_pid] = ep_val
@@ -842,6 +1019,7 @@ def _run_engine_tick(ctx):
     _apply_saved_cpu_rules(ctx["cfg"], procs)
     metrics = _compute_all_metrics(procs, pid_net, pid_stats, pid_meta, ctx["state"], ctx["store"], now, ctx["cpu_count"], ctx["my_pid"])
     ctx["etw"].prune_dead_pids(metrics["alive"])
+    ctx["disk_etw"].prune_dead_pids(metrics["alive"])
     ctx["state"]["suspended_pids"].intersection_update(metrics["alive"])
     ctx["store"].flush()
     _update_tray_stats(ctx["tray"], ctx["state"], ctx["store"], metrics, now)
@@ -850,7 +1028,7 @@ def _run_engine_tick(ctx):
         ctx["state"]["prev_pid_net"].pop(dead, None)
         ctx["state"]["exe_cache"].pop(dead, None)
     if ctx["is_active"]() and not ctx["state"]["paused"] and not ctx["state"]["closing"]:
-        grouped_rows, pid_rows = _build_display_rows(procs, pid_meta, pid_net, metrics, tcp_map, svcs_by_pid, ctx["state"], ctx["cfg"], ctx["store"])
+        grouped_rows, pid_rows = _build_display_rows(procs, pid_meta, pid_net, pid_disk_drives, metrics, tcp_map, svcs_by_pid, ctx["state"], ctx["cfg"], ctx["store"])
         ctx["state"]["last_rows"] = grouped_rows
         ctx["state"]["last_pid_rows"] = pid_rows
         ctx["state"]["last_pid_meta"] = pid_meta
@@ -864,6 +1042,8 @@ def build_performance_tab(parent, root, base_dir, status_bar, is_tab_active, on_
     cpu_count = max(1, os.cpu_count() or 4)
     etw_mon = EtwNetworkMonitor()
     etw_ok = etw_mon.start()
+    disk_etw_mon = EtwDiskMonitor()
+    disk_etw_mon.start()
     net_store = NetUsageStore(base_dir)
     tray = TrayMonitorIcon(
         os.path.join(base_dir, "assets", "nesasio.ico"),
@@ -877,6 +1057,7 @@ def build_performance_tab(parent, root, base_dir, status_bar, is_tab_active, on_
         "exe_cache": {}, "gpu_by_pid": {}, "tcp_by_pid": {}, "fw_out": set(), "fw_in": set(),
         "svcs_by_pid": {}, "raw_procs": {}, "suspended_pids": set(),
         "tk_icons": {}, "icon_b64_ready": {}, "icon_pending": set(), "icon_queue": [],
+        "net_idle_since": dict(cfg.get("net_idle_since", {})), "last_idle_save": time.monotonic(),
         "sort_col": "proc", "sort_desc": False, "initialized": False,
         "last_rows": [], "last_pid_rows": {}, "last_pid_meta": {}, "last_intr_pct": 0.0, "row_map": {},
     }
@@ -923,7 +1104,7 @@ def build_performance_tab(parent, root, base_dir, status_bar, is_tab_active, on_
     kill_fn = lambda: _kill_selected_proc(tv, state, base_dir, root, status_bar)
     _build_perf_toolbar(bar, state, tv, cfg, base_dir, root, status_bar, cpu_count, search_var, etw_ok, kill_fn, toggle_view, open_finder)
     _bind_perf_context_menu(tv, root, state, base_dir, status_bar, kill_fn)
-    ctx = {"cfg": cfg, "cpu_count": cpu_count, "my_pid": os.getpid(), "etw": etw_mon, "store": net_store, "tray": tray, "state": state, "tv": tv, "parent": parent, "root": root, "search_var": search_var, "is_active": is_tab_active}
+    ctx = {"cfg": cfg, "cpu_count": cpu_count, "my_pid": os.getpid(), "etw": etw_mon, "disk_etw": disk_etw_mon, "store": net_store, "tray": tray, "state": state, "tv": tv, "parent": parent, "root": root, "search_var": search_var, "is_active": is_tab_active}
 
     def aux_loop():
         while not state["closing"]:
@@ -939,6 +1120,10 @@ def build_performance_tab(parent, root, base_dir, status_bar, is_tab_active, on_
             if is_tab_active() and not state["paused"]:
                 state["fw_out"], state["fw_in"] = _query_fw_rules()
                 state["gpu_by_pid"] = get_process_gpu_usage()
+            if time.monotonic() - state["last_idle_save"] >= 60.0:
+                state["last_idle_save"] = time.monotonic()
+                cfg["net_idle_since"] = dict(state["net_idle_since"])
+                save_deter_config(base_dir, cfg)
             for _ in range(30):
                 if state["closing"]:
                     break
@@ -957,9 +1142,12 @@ def build_performance_tab(parent, root, base_dir, status_bar, is_tab_active, on_
 
     def shutdown():
         state["closing"] = True
+        cfg["net_idle_since"] = dict(state["net_idle_since"])
+        save_deter_config(base_dir, cfg)
         tray.stop()
         net_store.flush(force=True)
         etw_mon.stop()
+        disk_etw_mon.stop()
 
     threading.Thread(target=engine_loop, daemon=True).start()
     threading.Thread(target=aux_loop, daemon=True).start()

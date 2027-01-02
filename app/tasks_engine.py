@@ -81,6 +81,63 @@ def is_critical_task(full_path):
     return any(low.startswith(p) for p in _SHIELD_TASK_PREFIXES)
 
 
+def verify_task_disabled_status(task_dict, xml_text="", running_exes=None):
+    """Verifica con varias señales si una tarea está realmente desactivada.
+
+    Devuelve (verdict_label, checks_lines, is_verified_disabled).
+    """
+    state = str((task_dict or {}).get("state") or "")
+    anomaly = str((task_dict or {}).get("anomaly") or "")
+    exe_res = str((task_dict or {}).get("exe_resolved") or "")
+    checks = []
+    ok = True
+
+    if state == "Deshabilitada":
+        checks.append("✔ API (Get-ScheduledTask): Deshabilitada")
+    else:
+        checks.append(f"✘ API (Get-ScheduledTask): {state or 'Desconocido'}")
+        ok = False
+
+    if xml_text:
+        m_en = re.search(r"<Enabled>\s*(true|false)\s*</Enabled>", xml_text, re.IGNORECASE)
+        if m_en:
+            val = m_en.group(1).lower()
+            if val == "false":
+                checks.append("✔ XML (<Settings><Enabled>): false")
+            else:
+                checks.append("✘ XML (<Settings><Enabled>): true (sigue habilitada en XML)")
+                ok = False
+        else:
+            checks.append("ℹ XML (<Settings><Enabled>): no explícito (Windows asume true)")
+            if state != "Deshabilitada":
+                ok = False
+    else:
+        checks.append("ℹ XML: no disponible o acceso restringido")
+
+    if anomaly:
+        checks.append(f"✘ Integridad TaskCache/XML: {anomaly}")
+        ok = False
+    else:
+        checks.append("✔ Integridad TaskCache/XML: sin anomalías")
+
+    exe_name = os.path.basename(exe_res).lower() if exe_res else ""
+    if exe_name and running_exes is not None:
+        base_no_ext = exe_name[:-4] if exe_name.endswith(".exe") else exe_name
+        if exe_name in running_exes or base_no_ext in running_exes:
+            checks.append(f"⚠ Proceso en ejecución ahora: {os.path.basename(exe_res)}")
+            ok = False
+        else:
+            checks.append(f"✔ Ejecutable inactivo: {os.path.basename(exe_res)}")
+
+    if ok:
+        return "✔ Confirmada (Deshab.)", checks, True
+    if anomaly:
+        return "⚠ Anomalía / Revisar", checks, False
+    if state == "Deshabilitada":
+        return "⚠ Deshab. parcial", checks, False
+    return f"✘ {state or 'Activa'}", checks, False
+
+
 def format_task_result(code):
     """Traduce un código numérico de LastTaskResult a texto legible con hex."""
     if code is None or code == "":

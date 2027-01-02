@@ -82,6 +82,8 @@ def tr(es_text, en_text):
 FILTER_EN = {
     "Todos": "All",
     "Blindados [SYSTEM]": "Shielded [SYSTEM]",
+    "Persistentes de Windows": "Windows Persistent",
+    "Deshabilitar para siempre": "Disabled Forever",
     "Con inicios (> 0)": "With starts (> 0)",
     "Activos ahora": "Active now",
     "Todos los Servicios": "All Services",

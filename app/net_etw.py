@@ -13,6 +13,7 @@ advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
 
 SESSION_NAME = "NesasioNetMon"
 EVENT_TRACE_CONTROL_STOP = 1
+EVENT_TRACE_CONTROL_FLUSH = 3
 EVENT_TRACE_REAL_TIME_MODE = 0x00000100
 PROCESS_TRACE_MODE_REAL_TIME = 0x00000100
 PROCESS_TRACE_MODE_EVENT_RECORD = 0x10000000
@@ -327,11 +328,25 @@ class EtwNetworkMonitor:
 
         self._trace_handle = ctypes.c_ulonglong(th)
         self.active = True
-        threading.Thread(
-            target=lambda: advapi32.ProcessTrace(ctypes.byref(self._trace_handle), 1, None, None),
-            daemon=True,
-        ).start()
+        ready = threading.Event()
+
+        def _consume():
+            ready.set()
+            advapi32.ProcessTrace(ctypes.byref(self._trace_handle), 1, None, None)
+
+        threading.Thread(target=_consume, daemon=True).start()
+        ready.wait(timeout=1.0)
         return True
+
+    def flush(self):
+        """Fuerza el volcado inmediato de los buffers ETW en memoria."""
+        if not self.active or not self._session_handle.value:
+            return False
+        rc = advapi32.ControlTraceW(
+            self._session_handle.value, SESSION_NAME,
+            ctypes.byref(_make_props()), EVENT_TRACE_CONTROL_FLUSH,
+        )
+        return rc == 0
 
     def snapshot(self):
         with self._lock:
